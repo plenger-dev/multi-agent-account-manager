@@ -285,6 +285,7 @@ export interface AppSettings {
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
   aiNoteAccessEnabled?: boolean;
+  autoAccountSwitchEnabled?: boolean;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;
   browserBridge?: BrowserBridgeConfig;

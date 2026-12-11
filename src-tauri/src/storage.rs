@@ -590,8 +590,10 @@ pub struct AppSettings {
   pub reply_sound_custom_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
-  #[serde(default)]
+  #[serde(default = "default_true")]
   pub ai_note_access_enabled: bool,
+  #[serde(default = "default_true")]
+  pub auto_account_switch_enabled: bool,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
@@ -632,7 +634,8 @@ impl Default for AppSettings {
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
-      ai_note_access_enabled: false,
+      ai_note_access_enabled: true,
+      auto_account_switch_enabled: true,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
@@ -1849,6 +1852,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_bool())
     {
       settings.ai_note_access_enabled = ai_notes;
+    }
+    if let Some(auto_switch) = settings_obj
+      .get("autoAccountSwitchEnabled")
+      .or_else(|| settings_obj.get("auto_account_switch_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.auto_account_switch_enabled = auto_switch;
     }
     if let Some(relay_val) = settings_obj
       .get("relayProxy")

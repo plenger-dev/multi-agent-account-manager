@@ -1443,6 +1443,19 @@ async fn set_ai_note_access(
 }
 
 #[tauri::command]
+async fn set_auto_account_switch(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以切换自动切号设置".to_string());
+  }
+  mgr.set_auto_account_switch(&app, enabled).await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn resolve_ai_note_action(
   app: AppHandle,
@@ -3139,6 +3152,7 @@ pub fn run() {
       delete_note,
       export_note_markdown,
       set_ai_note_access,
+      set_auto_account_switch,
       resolve_ai_note_action,
       undo_ai_note_action,
       add_custom_provider,

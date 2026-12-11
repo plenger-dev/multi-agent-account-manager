@@ -4910,6 +4910,13 @@ function scoreAccountAvailability(
   return { tier: 2, score: 50, available: true };
 }
 
+// Last automatic switch per provider, used to avoid bouncing straight back
+// to the account we just left if quota data is stale.
+const lastAutoSwitchByProvider = new Map<
+  string,
+  { fromUuid: string; toUuid: string; atMs: number }
+>();
+
 function compareAccountAvailability(
   a: AccountRecord,
   b: AccountRecord,
@@ -6630,6 +6637,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
+      <label class="setting-row" for="modal-auto-switch-checkbox">
+        <span class="setting-label">${tHtml("额度耗尽时自动切换账号")}</span>
+        <input id="modal-auto-switch-checkbox" class="setting-checkbox" type="checkbox" data-auto-switch-toggle="1" ${state.settings.autoAccountSwitchEnabled !== false ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，发送消息时若当前账号额度耗尽或登录失效，将自动切换到同平台余量最多的可用账号继续发送，并弹出提示。关闭后需手动切换。")}</div>
       ${state.platform === "android" ? `
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
@@ -9022,6 +9034,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
         )
         .join("")}
       <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>${tHtml("API / CLI 成员")}</span></button>
+      <button class="mobile-quick-item" data-quick-action="notes" type="button">${ICON_NOTEBOOK_SM}<span>${tHtml("全局笔记本")}</span></button>
       <button class="mobile-quick-item" data-quick-action="sync" type="button">${ICON_SYNC}<span>${tHtml("多端加密同步")}</span></button>
     </div>
   `;
@@ -13083,6 +13096,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await openExternalAgentsModal();
       } else if (action === "sync") {
         await openSyncModal();
+      } else if (action === "notes") {
+        if (modal.kind === "none") {
+          await setModal({ kind: "notes-mobile", query: "" });
+        }
       }
     });
   });
@@ -17450,13 +17467,76 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cueStageError = "";
       forceChatScrollBottomKeys.add(directScrollKey);
       rerenderPreservingScroll();
+      // Automatic account switching: only at send time, only when the current
+      // account cannot send (quota exhausted, logged out, or page error), and
+      // only to the best same-provider account by the existing tier score.
+      // Notebook context carries over because the backend injects the global
+      // notebook index into whichever account ends up sending.
+      let sendUuid = activeCueUuid;
+      let autoSwitchNotice: string | null = null;
+      if (state.settings.autoAccountSwitchEnabled !== false) {
+        const currentAcc = state.accounts.find(
+          (a) => a.providerId === activeDirectPid && a.uuid === activeCueUuid
+        );
+        if (
+          currentAcc &&
+          !scoreAccountAvailability(currentAcc, findAccountPageError(state, currentAcc))
+            .available
+        ) {
+          const last = lastAutoSwitchByProvider.get(activeDirectPid);
+          const best = state.accounts
+            .filter((a) => a.providerId === activeDirectPid && a.uuid !== activeCueUuid)
+            .filter(
+              (a) =>
+                scoreAccountAvailability(a, findAccountPageError(state, a)).available
+            )
+            .filter(
+              (a) =>
+                !(
+                  last &&
+                  a.uuid === last.fromUuid &&
+                  Date.now() - last.atMs < 5 * 60_000
+                )
+            )
+            .sort((a, b) => compareAccountAvailability(a, b, state))[0];
+          if (best) {
+            try {
+              snapshot = await invoke<ManagerSnapshot>("switch_account", {
+                providerId: best.providerId,
+                uuid: best.uuid,
+              });
+              lastAutoSwitchByProvider.set(activeDirectPid, {
+                fromUuid: activeCueUuid,
+                toUuid: best.uuid,
+                atMs: Date.now(),
+              });
+              sendUuid = best.uuid;
+              autoSwitchNotice = t(
+                "当前账号额度耗尽或登录失效，已自动切换到「{0}」继续发送",
+                localizeAccountAlias(best.alias)
+              );
+              forceChatScrollBottomKeys.add(
+                `direct:${activeDirectPid}:${best.uuid}`
+              );
+            } catch {
+              // Switch failed: fall through and send on the original account
+              // so the real error surfaces instead of failing silently.
+              sendUuid = activeCueUuid;
+              autoSwitchNotice = null;
+            }
+          }
+        }
+      }
       try {
         snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
-          uuid: activeCueUuid,
+          uuid: sendUuid,
           content: text,
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         });
+        if (autoSwitchNotice) {
+          snapshot.notice = autoSwitchNotice;
+        }
         forceChatScrollBottomKeys.add(directScrollKey);
         cueDirectDrafts[activeDraftKey] = "";
         directAttachedFiles[activeDraftKey] = [];
@@ -20333,6 +20413,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         snapshot.notice = enabled
           ? t("已开启 AI 读写全局笔记本")
           : t("已关闭 AI 读写全局笔记本");
+        rerenderPreservingScroll();
+      } catch (err) {
+        cb.checked = !enabled;
+        if (snapshot) {
+          snapshot.notice = String(err);
+          rerenderPreservingScroll();
+        }
+      }
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-auto-switch-toggle]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const enabled = cb.checked;
+      try {
+        snapshot = await invoke<ManagerSnapshot>("set_auto_account_switch", { enabled });
+        snapshot.notice = enabled
+          ? t("已开启额度耗尽自动切换账号")
+          : t("已关闭额度耗尽自动切换账号");
         rerenderPreservingScroll();
       } catch (err) {
         cb.checked = !enabled;

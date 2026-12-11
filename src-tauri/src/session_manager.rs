@@ -16507,6 +16507,24 @@ impl SessionManager {
     Ok(snap)
   }
 
+  pub async fn set_auto_account_switch(
+    &self,
+    app: &AppHandle,
+    enabled: bool,
+  ) -> Result<ManagerSnapshot, String> {
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      if locked.store.settings.auto_account_switch_enabled != enabled {
+        locked.store.settings.auto_account_switch_enabled = enabled;
+        save_store_atomic(&locked.store_path, &locked.store)?;
+        self.mark_store_dirty();
+      }
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
   fn find_message_mut_locked<'a>(
     store: &'a mut AccountsStoreFile,
     scope: &str,
