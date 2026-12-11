@@ -198,6 +198,10 @@ pub const MAX_WARM_DESKTOP_VIEWS_LIMIT: u8 = 24;
 pub const DEFAULT_WARM_DESKTOP_VIEWS: u8 = 10;
 pub const DEFAULT_IDLE_RECLAIM_MINS: u16 = 30;
 pub const MAX_IDLE_RECLAIM_MINS: u16 = 180;
+pub const MIN_WARM_ANDROID_VIEWS: u8 = 1;
+pub const MAX_WARM_ANDROID_VIEWS_LIMIT: u8 = 6;
+pub const DEFAULT_WARM_ANDROID_VIEWS: u8 = 2;
+pub const DEFAULT_ANDROID_IDLE_RECLAIM_MINS: u16 = 30;
 
 pub fn normalize_max_warm_desktop_views(raw: u8) -> u8 {
   raw.clamp(MIN_WARM_DESKTOP_VIEWS, MAX_WARM_DESKTOP_VIEWS_LIMIT)
@@ -207,12 +211,24 @@ pub fn normalize_idle_reclaim_mins(raw: u16) -> u16 {
   raw.min(MAX_IDLE_RECLAIM_MINS)
 }
 
+pub fn normalize_max_warm_android_views(raw: u8) -> u8 {
+  raw.clamp(MIN_WARM_ANDROID_VIEWS, MAX_WARM_ANDROID_VIEWS_LIMIT)
+}
+
 fn default_max_warm_desktop_views() -> u8 {
   DEFAULT_WARM_DESKTOP_VIEWS
 }
 
 fn default_idle_reclaim_mins() -> u16 {
   DEFAULT_IDLE_RECLAIM_MINS
+}
+
+fn default_max_warm_android_views() -> u8 {
+  DEFAULT_WARM_ANDROID_VIEWS
+}
+
+fn default_android_idle_reclaim_mins() -> u16 {
+  DEFAULT_ANDROID_IDLE_RECLAIM_MINS
 }
 
 pub fn normalize_ui_zoom_percent(raw: u16) -> u16 {
@@ -544,7 +560,7 @@ pub struct AppSettings {
   pub ui_zoom_percent: u16,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub download_directory: Option<PathBuf>,
-  #[serde(default)]
+  #[serde(default = "default_true")]
   pub auto_approve: bool,
   #[serde(default)]
   pub isolate_same_proxy_keep_alive: bool,
@@ -552,6 +568,10 @@ pub struct AppSettings {
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
   pub idle_reclaim_mins: u16,
+  #[serde(default = "default_max_warm_android_views")]
+  pub max_warm_android_views: u8,
+  #[serde(default = "default_android_idle_reclaim_mins")]
+  pub android_idle_reclaim_mins: u16,
   #[serde(default = "default_silent_sync_interval_mins")]
   pub silent_sync_interval_mins: u16,
   #[serde(default = "default_true")]
@@ -597,10 +617,12 @@ impl Default for AppSettings {
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
       download_directory: None,
-      auto_approve: false,
+      auto_approve: true,
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
+      max_warm_android_views: default_max_warm_android_views(),
+      android_idle_reclaim_mins: default_android_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
       reply_notification_enabled: true,
@@ -1727,6 +1749,22 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_u64())
     {
       settings.idle_reclaim_mins = normalize_idle_reclaim_mins(reclaim_mins.min(u16::MAX as u64) as u16);
+    }
+    if let Some(max_warm) = settings_obj
+      .get("maxWarmAndroidViews")
+      .or_else(|| settings_obj.get("max_warm_android_views"))
+      .and_then(|v| v.as_u64())
+    {
+      settings.max_warm_android_views =
+        normalize_max_warm_android_views(max_warm.min(u8::MAX as u64) as u8);
+    }
+    if let Some(reclaim_mins) = settings_obj
+      .get("androidIdleReclaimMins")
+      .or_else(|| settings_obj.get("android_idle_reclaim_mins"))
+      .and_then(|v| v.as_u64())
+    {
+      settings.android_idle_reclaim_mins =
+        normalize_idle_reclaim_mins(reclaim_mins.min(u16::MAX as u64) as u16);
     }
     if let Some(interval) = settings_obj
       .get("silentSyncIntervalMins")
@@ -3615,30 +3653,41 @@ mod tests {
     let (def_store, _) = migrate_from_value(empty_val).expect("migrate defaults");
     assert_eq!(def_store.settings.max_warm_desktop_views, 10);
     assert_eq!(def_store.settings.idle_reclaim_mins, 30);
+    assert_eq!(def_store.settings.max_warm_android_views, 2);
+    assert_eq!(def_store.settings.android_idle_reclaim_mins, 30);
+    assert!(def_store.settings.auto_approve);
 
     let low_val = json!({
       "version": STORE_VERSION,
       "accounts": [],
       "settings": {
         "maxWarmDesktopViews": 1,
-        "idleReclaimMins": 0
+        "idleReclaimMins": 0,
+        "maxWarmAndroidViews": 0,
+        "androidIdleReclaimMins": 0
       }
     });
     let (low_store, _) = migrate_from_value(low_val).expect("migrate low");
     assert_eq!(low_store.settings.max_warm_desktop_views, 2);
     assert_eq!(low_store.settings.idle_reclaim_mins, 0);
+    assert_eq!(low_store.settings.max_warm_android_views, 1);
+    assert_eq!(low_store.settings.android_idle_reclaim_mins, 0);
 
     let high_val = json!({
       "version": STORE_VERSION,
       "accounts": [],
       "settings": {
         "max_warm_desktop_views": 99,
-        "idle_reclaim_mins": 300
+        "idle_reclaim_mins": 300,
+        "max_warm_android_views": 99,
+        "android_idle_reclaim_mins": 300
       }
     });
     let (high_store, _) = migrate_from_value(high_val).expect("migrate high");
     assert_eq!(high_store.settings.max_warm_desktop_views, 24);
     assert_eq!(high_store.settings.idle_reclaim_mins, 180);
+    assert_eq!(high_store.settings.max_warm_android_views, 6);
+    assert_eq!(high_store.settings.android_idle_reclaim_mins, 180);
   }
 
   #[test]

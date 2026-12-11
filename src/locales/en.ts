@@ -1257,6 +1257,8 @@ export const english = {
   "不回收": "Never",
   "60 分钟": "60 min",
   "后台保活窗口上限": "Max keep-alive WebViews",
+  "同时保持活跃的账号网页总数（1–6，默认 2，含当前账号）；调大将增加内存占用，低内存时系统仍会自动释放。": "Total account pages kept alive (1-6, default 2, including the current account). Higher values use more memory; the system still releases them under memory pressure.",
+  "超过此时长未使用的后台账号网页将自动释放；设为 0 表示不自动回收。": "Releases background account pages idle longer than this; 0 disables reclaim.",
   "同时保留在后台的网页实例数（2–24）。常用账号多可调大至 16–24；调大将增加内存占用。": "Concurrent background WebViews (2–24). Raise to 16–24 if switching across many web accounts; uses more RAM.",
   "后台空闲自动回收（分钟）": "Idle background reclaim (minutes)",
   "超过此时长未使用的后台网页将自动释放（最低保留一半热槽位，切入群聊不再清空）；设为 0 表示不自动回收。": "Releases idle background WebViews after this timeout (keeps at least half warm and survives group chat); 0 disables.",

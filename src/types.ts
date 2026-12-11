@@ -271,6 +271,8 @@ export interface AppSettings {
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
+  maxWarmAndroidViews?: number;
+  androidIdleReclaimMins?: number;
   silentSyncIntervalMins: number;
   enableProtocolTransport?: boolean;
   uiZoomPercent?: number;

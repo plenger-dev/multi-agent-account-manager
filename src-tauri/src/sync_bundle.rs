@@ -880,11 +880,9 @@ pub fn official_relay_url() -> Option<String> {
 
 pub fn normalize_relay_base_url(raw: &str) -> Result<String, String> {
   let candidate = raw.trim();
-  let effective = if candidate.is_empty() {
-    OFFICIAL_RELAY_URL.trim()
-  } else {
-    candidate
-  };
+  // No pre-filled/default relay: the user must explicitly provide their own
+  // relay address before any sync data leaves the device through one.
+  let effective = candidate;
   if effective.is_empty() {
     return Err("请先填写 Cloudflare Worker 中转地址（https://...）".to_string());
   }

@@ -347,6 +347,8 @@ type ModalMode =
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
       idleReclaimMins: number;
+      maxWarmAndroidViews: number;
+      androidIdleReclaimMins: number;
       silentSyncIntervalMins: number;
       enableProtocolTransport: boolean;
       uiZoomPercent: number;
@@ -6346,6 +6348,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: t("16 高保活"), val: 16 },
       { label: t("24 极限"), val: 24 },
     ];
+    const maxWarmAndroidPresets = [
+      { label: "1", val: 1 },
+      { label: "2", val: 2 },
+      { label: "4", val: 4 },
+      { label: "6", val: 6 },
+    ];
+    const androidIdleReclaimPresets = [
+      { label: t("不回收"), val: 0 },
+      { label: t("15 分钟"), val: 15 },
+      { label: t("30 分钟"), val: 30 },
+      { label: t("60 分钟"), val: 60 },
+    ];
     const idleReclaimPresets = [
       { label: t("不回收"), val: 0 },
       { label: t("15 分钟"), val: 15 },
@@ -6451,6 +6465,43 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
+      ${state.platform === "android" ? `
+      <label class="setting-row" for="modal-isolate-proxy-checkbox">
+        <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
+        <input id="modal-isolate-proxy-checkbox" class="setting-checkbox" type="checkbox" ${modal.isolateSameProxyKeepAlive ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，未配独立代理或共用同一代理的同平台账号仅保持当前活跃窗口，切号自动释放旧窗口；关闭则恢复全部后台预热保活。")}</div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-max-warm-android-input">${tHtml("后台保活窗口上限")}</label>
+        </div>
+        <input id="modal-max-warm-android-input" class="modal-input" type="number" min="1" max="6" step="1" value="${escapeHtml(String(modal.maxWarmAndroidViews))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${maxWarmAndroidPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-max-warm-android-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("同时保持活跃的账号网页总数（1–6，默认 2，含当前账号）；调大将增加内存占用，低内存时系统仍会自动释放。")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-android-idle-reclaim-input">${tHtml("后台空闲自动回收（分钟）")}</label>
+        </div>
+        <input id="modal-android-idle-reclaim-input" class="modal-input" type="number" min="0" max="180" step="1" value="${escapeHtml(String(modal.androidIdleReclaimMins))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${androidIdleReclaimPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-android-idle-reclaim-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("超过此时长未使用的后台账号网页将自动释放；设为 0 表示不自动回收。")}</div>
+      </div>
+      ` : ""}
       ${!isMobile ? `
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
@@ -12077,6 +12128,8 @@ function render(): void {
     "modal-shortcut-input",
     "modal-max-warm-input",
     "modal-idle-reclaim-input",
+    "modal-max-warm-android-input",
+    "modal-android-idle-reclaim-input",
     "modal-sync-interval-input",
     "modal-bridge-port-input",
     "modal-bridge-steps-input",
@@ -12700,7 +12753,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
       accountPickerExpanded: false,
       relayEnabled: false,
-      relayUrlDraft: savedRelay || snapshot?.officialRelayUrl || "",
+      relayUrlDraft: savedRelay || "",
       lanSharePassDraft: "",
       lanShareInfo: null,
       lanPullAddrDraft: "",
@@ -14788,6 +14841,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
+      maxWarmAndroidViews: Math.max(1, Math.min(6, state.settings.maxWarmAndroidViews ?? 2)),
+      androidIdleReclaimMins: Math.max(0, Math.min(180, state.settings.androidIdleReclaimMins ?? 30)),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
       enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
       uiZoomPercent: clampUiZoomPercent(state.settings.uiZoomPercent),
@@ -18424,6 +18479,48 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector<HTMLInputElement>("#modal-max-warm-android-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      modal.maxWarmAndroidViews = Number.isFinite(parsed)
+        ? Math.min(6, Math.max(1, parsed))
+        : 2;
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-max-warm-android-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const parsed = Number.parseInt(btn.dataset.maxWarmAndroidPreset ?? "2", 10);
+      modal.maxWarmAndroidViews = Number.isFinite(parsed)
+        ? Math.min(6, Math.max(1, parsed))
+        : 2;
+      const input = document.querySelector<HTMLInputElement>("#modal-max-warm-android-input");
+      if (input) input.value = String(modal.maxWarmAndroidViews);
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-android-idle-reclaim-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      modal.androidIdleReclaimMins = Number.isFinite(parsed)
+        ? Math.min(180, Math.max(0, parsed))
+        : 30;
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-android-idle-reclaim-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const parsed = Number.parseInt(btn.dataset.androidIdleReclaimPreset ?? "30", 10);
+      modal.androidIdleReclaimMins = Number.isFinite(parsed)
+        ? Math.min(180, Math.max(0, parsed))
+        : 30;
+      const input = document.querySelector<HTMLInputElement>("#modal-android-idle-reclaim-input");
+      if (input) input.value = String(modal.androidIdleReclaimMins);
+    });
+  });
+
   document.querySelector("#modal-batch-lightweight-on-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.saving) return;
@@ -19700,6 +19797,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
           idleReclaimMins: currentModal.idleReclaimMins,
+          maxWarmAndroidViews: currentModal.maxWarmAndroidViews,
+          androidIdleReclaimMins: currentModal.androidIdleReclaimMins,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
           enableProtocolTransport: currentModal.enableProtocolTransport,
           uiZoomPercent: currentModal.uiZoomPercent,

@@ -30,6 +30,10 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  pub keep_alive_max_views: u8,
+  pub keep_alive_idle_reclaim_mins: u16,
+  pub isolate_same_proxy_keep_alive: bool,
+  pub proxy_group: String,
 }
 
 #[cfg(mobile)]

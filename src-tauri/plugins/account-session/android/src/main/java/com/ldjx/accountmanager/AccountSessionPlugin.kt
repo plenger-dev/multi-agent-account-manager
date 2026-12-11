@@ -100,6 +100,10 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    var keepAliveMaxViews: Int = 2
+    var keepAliveIdleReclaimMins: Int = 30
+    var isolateSameProxyKeepAlive: Boolean = false
+    var proxyGroup: String = ""
 }
 
 @InvokeArg
@@ -305,7 +309,12 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        keepAliveMaxViews = args.keepAliveMaxViews,
+                        keepAliveIdleReclaimMins = args.keepAliveIdleReclaimMins,
+                        isolateSameProxyKeepAlive = args.isolateSameProxyKeepAlive,
+                        proxyGroup = args.proxyGroup,
                     )
+                    RecentAccountPages.configure(spec)
 
                     val existing = AccountSessionCoordinator.beginSession(spec)
                     if (!AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {

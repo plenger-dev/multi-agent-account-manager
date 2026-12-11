@@ -18,13 +18,42 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 
 internal object RecentAccountPages : ComponentCallbacks2 {
-    private const val MAX_ACCOUNT_PAGES = 2
-    private const val IDLE_TIMEOUT_MS = 120_000L
-    private data class Entry(val view: WebView, val expiresAt: Long)
+    private const val DEFAULT_MAX_ACCOUNT_PAGES = 2
+    private const val DEFAULT_IDLE_RECLAIM_MINS = 30
+    private data class Entry(
+        val view: WebView,
+        val expiresAt: Long?,
+        val providerId: String,
+        val proxyGroup: String,
+    )
+
+    private var maxAccountPages = DEFAULT_MAX_ACCOUNT_PAGES
+    private var idleReclaimMins = DEFAULT_IDLE_RECLAIM_MINS
+    private var isolateSameProxyKeepAlive = false
 
     private val pages = linkedMapOf<Pair<String, String>, Entry>()
     private val handler = Handler(Looper.getMainLooper())
-    private val expire = Runnable { trim(MAX_ACCOUNT_PAGES) }
+    private val expire = Runnable { trim(maxAccountPages) }
+
+    fun configure(spec: AndroidAccountSessionSpec) {
+        maxAccountPages = spec.keepAliveMaxViews.coerceIn(1, 6)
+        idleReclaimMins = spec.keepAliveIdleReclaimMins.coerceIn(0, 180)
+        isolateSameProxyKeepAlive = spec.isolateSameProxyKeepAlive
+        if (isolateSameProxyKeepAlive) {
+            evictSameProxyGroup(spec.providerId, spec.proxyGroup, keepUuid = spec.uuid)
+        }
+        trim(maxAccountPages)
+    }
+
+    private fun evictSameProxyGroup(providerId: String, proxyGroup: String, keepUuid: String) {
+        val victims = pages.entries
+            .filter {
+                it.key.first == providerId && it.key.second != keepUuid &&
+                    it.value.proxyGroup == proxyGroup
+            }
+            .map { it.key }
+        victims.forEach { pages.remove(it)?.view?.destroy() }
+    }
     private var memoryManager: ActivityManager? = null
 
     private val parkedClient = object : WebViewClient() {
@@ -61,9 +90,9 @@ internal object RecentAccountPages : ComponentCallbacks2 {
             trim(0)
             return null
         }
-        trim(MAX_ACCOUNT_PAGES)
+        trim(maxAccountPages)
         val view = pages.remove(spec.providerId to spec.uuid)?.view
-        trim(MAX_ACCOUNT_PAGES - 1)
+        trim((maxAccountPages - 1).coerceAtLeast(0))
         if (view == null) return null
         if (spec.isColdStart || !isReusable(view, spec)) {
             view.destroy()
@@ -91,8 +120,16 @@ internal object RecentAccountPages : ComponentCallbacks2 {
         context.baseContext = context.applicationContext
         val key = spec.providerId to spec.uuid
         pages.remove(key)?.view?.destroy()
-        pages[key] = Entry(view, SystemClock.elapsedRealtime() + IDLE_TIMEOUT_MS)
-        trim(MAX_ACCOUNT_PAGES)
+        if (isolateSameProxyKeepAlive) {
+            evictSameProxyGroup(spec.providerId, spec.proxyGroup, keepUuid = spec.uuid)
+        }
+        val expiresAt = if (idleReclaimMins > 0) {
+            SystemClock.elapsedRealtime() + idleReclaimMins * 60_000L
+        } else {
+            null
+        }
+        pages[key] = Entry(view, expiresAt, spec.providerId, spec.proxyGroup)
+        trim(maxAccountPages)
     }
 
     fun discardProfile(uuid: String) {
@@ -109,15 +146,19 @@ internal object RecentAccountPages : ComponentCallbacks2 {
 
     private fun trim(limit: Int) {
         handler.removeCallbacks(expire)
-        while (pages.isNotEmpty()) {
+        val now = SystemClock.elapsedRealtime()
+        val expired = pages.entries
+            .filter { it.value.expiresAt?.let { expiry -> expiry <= now } == true }
+            .map { it.key }
+        expired.forEach { pages.remove(it)?.view?.destroy() }
+        while (pages.size > limit) {
             val first = pages.entries.first()
-            val remaining = first.value.expiresAt - SystemClock.elapsedRealtime()
-            if (pages.size <= limit && remaining > 0) {
-                handler.postDelayed(expire, remaining)
-                return
-            }
             pages.remove(first.key)
             first.value.view.destroy()
+        }
+        val nextExpiry = pages.values.mapNotNull { it.expiresAt }.minOrNull()
+        if (nextExpiry != null) {
+            handler.postDelayed(expire, (nextExpiry - now).coerceAtLeast(1L))
         }
     }
 

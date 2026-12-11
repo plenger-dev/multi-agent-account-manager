@@ -20,6 +20,10 @@ data class AndroidAccountSessionSpec(
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,
+    val keepAliveMaxViews: Int = 2,
+    val keepAliveIdleReclaimMins: Int = 30,
+    val isolateSameProxyKeepAlive: Boolean = false,
+    val proxyGroup: String = "",
 )
 
 object AccountSessionCoordinator {

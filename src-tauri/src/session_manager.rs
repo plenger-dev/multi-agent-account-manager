@@ -15,7 +15,8 @@ use crate::storage::GroupThreadBinding;
 use crate::storage::DirectApprovalOption;
 use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
-  load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
+  load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_android_views,
+  normalize_max_warm_desktop_views,
   normalize_reply_sound_preset, normalize_ui_zoom_percent, normalize_uuid, now_ms,
   parse_cue_role_uuid, save_store_atomic, AccountKey, AccountRecord, AccountsStoreFile,
   AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
@@ -7543,7 +7544,7 @@ impl SessionManager {
       .unwrap_or_default()
   }
 
-  #[cfg(desktop)]
+  #[cfg(any(desktop, mobile))]
   fn normalized_proxy_group(store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
     if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       if let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) {
@@ -7595,7 +7596,7 @@ impl SessionManager {
     (account.provider_id.clone(), resolved)
   }
 
-  #[cfg(desktop)]
+  #[cfg(any(desktop, mobile))]
   fn proxy_group_for_key(locked: &InnerState, key: &AccountKey) -> (ProviderId, String) {
     locked
       .store
@@ -12549,6 +12550,15 @@ impl SessionManager {
         timezone.as_deref(),
         self.auto_approve.load(Ordering::SeqCst),
       );
+      let (keep_alive_max_views, keep_alive_idle_reclaim_mins, isolate_same_proxy, proxy_group) = {
+        let locked = self.inner.lock().await;
+        (
+          normalize_max_warm_android_views(locked.store.settings.max_warm_android_views),
+          normalize_idle_reclaim_mins(locked.store.settings.android_idle_reclaim_mins),
+          locked.store.settings.isolate_same_proxy_keep_alive,
+          Self::proxy_group_for_key(&locked, &key).1,
+        )
+      };
       let payload = crate::platform::mobile::OpenMobileAccountPayload {
         provider_id: account.provider_id.as_str().to_string(),
         provider_name: spec.info.short_name,
@@ -12563,6 +12573,10 @@ impl SessionManager {
         switch_seq: expected_seq,
         view_instance_id,
         is_cold_start: false,
+        keep_alive_max_views,
+        keep_alive_idle_reclaim_mins,
+        isolate_same_proxy_keep_alive: isolate_same_proxy,
+        proxy_group,
       };
       if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
         let mut locked = self.inner.lock().await;
@@ -18376,6 +18390,8 @@ impl SessionManager {
     isolate_same_proxy_keep_alive: Option<bool>,
     max_warm_desktop_views: Option<u8>,
     idle_reclaim_mins: Option<u16>,
+    max_warm_android_views: Option<u8>,
+    android_idle_reclaim_mins: Option<u16>,
     silent_sync_interval_mins: Option<u16>,
     enable_protocol_transport: Option<bool>,
     ui_zoom_percent: Option<u16>,
@@ -18467,6 +18483,12 @@ impl SessionManager {
       let next_idle_reclaim = idle_reclaim_mins
         .map(normalize_idle_reclaim_mins)
         .unwrap_or_else(|| normalize_idle_reclaim_mins(previous.idle_reclaim_mins));
+      let next_max_warm_android = max_warm_android_views
+        .map(normalize_max_warm_android_views)
+        .unwrap_or_else(|| normalize_max_warm_android_views(previous.max_warm_android_views));
+      let next_android_idle_reclaim = android_idle_reclaim_mins
+        .map(normalize_idle_reclaim_mins)
+        .unwrap_or_else(|| normalize_idle_reclaim_mins(previous.android_idle_reclaim_mins));
       let next_interval = silent_sync_interval_mins
         .map(|v| v.min(120))
         .unwrap_or(previous.silent_sync_interval_mins);
@@ -18505,6 +18527,8 @@ impl SessionManager {
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
+      locked.store.settings.max_warm_android_views = next_max_warm_android;
+      locked.store.settings.android_idle_reclaim_mins = next_android_idle_reclaim;
       locked.store.settings.silent_sync_interval_mins = next_interval;
       locked.store.settings.enable_protocol_transport = next_protocol;
       locked.store.settings.ui_zoom_percent = next_ui_zoom;
@@ -24920,7 +24944,15 @@ impl SessionManager {
       uuid: account.uuid.clone(),
     };
 
-    let (spec, target_entry_url, resolved_mobile_proxy) = {
+    let (
+      spec,
+      target_entry_url,
+      resolved_mobile_proxy,
+      keep_alive_max_views,
+      keep_alive_idle_reclaim_mins,
+      isolate_same_proxy,
+      proxy_group,
+    ) = {
       let mut locked = self.inner.lock().await;
       if self.current_seq.load(Ordering::SeqCst) != expected_seq {
         return Ok(Self::snapshot_from_locked(&locked));
@@ -24940,13 +24972,27 @@ impl SessionManager {
         .pending_open_urls
         .remove(&key)
         .unwrap_or_else(|| spec.info.entry_url.clone());
+      let keep_alive_max_views =
+        normalize_max_warm_android_views(locked.store.settings.max_warm_android_views);
+      let keep_alive_idle_reclaim_mins =
+        normalize_idle_reclaim_mins(locked.store.settings.android_idle_reclaim_mins);
+      let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
+      let proxy_group = Self::proxy_group_for_key(&locked, &key).1;
       locked.active_slot = Some(ActiveSessionSlot {
         account_key: key,
         view_instance_id,
         switch_seq: expected_seq,
         committed: false,
       });
-      (spec, target_entry_url, resolved_mobile_proxy)
+      (
+        spec,
+        target_entry_url,
+        resolved_mobile_proxy,
+        keep_alive_max_views,
+        keep_alive_idle_reclaim_mins,
+        isolate_same_proxy,
+        proxy_group,
+      )
     };
 
     let timezone_init_script = Self::build_mobile_session_init_script(
@@ -24967,6 +25013,10 @@ impl SessionManager {
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
+      keep_alive_max_views,
+      keep_alive_idle_reclaim_mins,
+      isolate_same_proxy_keep_alive: isolate_same_proxy,
+      proxy_group,
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
