@@ -109,6 +109,7 @@ jobs:
       NDK_VERSION: 28.2.13676358
       BUILD_TOOLS: 37.0.0
       APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || inputs.android_variant }}
+      MAAM_ANDROID_ABIS: arm64-v8a
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,7 +132,7 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
@@ -142,7 +143,7 @@ jobs:
         run: |
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --debug --apk --ci; then
+            if npm run tauri -- android build --debug --apk --target aarch64 --ci; then
               ok=1
               break
             fi
@@ -158,7 +159,7 @@ jobs:
         run: |
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --apk --ci; then
+            if npm run tauri -- android build --apk --target aarch64 --ci; then
               ok=1
               break
             fi
@@ -190,7 +191,7 @@ jobs:
         run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/account-manager-*.apk'
       - uses: actions/upload-artifact@v7
         with:
-          name: android-universal-${{ env.APK_VARIANT }}
+          name: android-arm64-${{ env.APK_VARIANT }}
           path: ${{ runner.temp }}/account-manager-*.apk
           if-no-files-found: error
 
@@ -255,7 +256,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/windows
       - uses: actions/download-artifact@v7
         with:
-          name: android-universal-release
+          name: android-arm64-release
           path: ${{ runner.temp }}/artifacts/android
       - uses: actions/download-artifact@v7
         with:
@@ -280,7 +281,7 @@ jobs:
           cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"
           cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"
           cp "$win_exe" "$pub_dir/account-manager-windows-x64-setup.exe"
-          cp "$android_apk" "$pub_dir/account-manager-android-universal-release.apk"
+          cp "$android_apk" "$pub_dir/account-manager-android-arm64-release.apk"
           cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"
 
           if [ ! -f browser-extension/manifest.json ]; then
@@ -303,8 +304,8 @@ jobs:
           mac_size=$(stat -c%s "$pub_dir/account-manager-macos-universal.app.tar.gz")
           win_sha=$(sha256sum "$pub_dir/account-manager-windows-x64-setup.exe" | awk '{print $1}')
           win_size=$(stat -c%s "$pub_dir/account-manager-windows-x64-setup.exe")
-          apk_sha=$(sha256sum "$pub_dir/account-manager-android-universal-release.apk" | awk '{print $1}')
-          apk_size=$(stat -c%s "$pub_dir/account-manager-android-universal-release.apk")
+          apk_sha=$(sha256sum "$pub_dir/account-manager-android-arm64-release.apk" | awk '{print $1}')
+          apk_size=$(stat -c%s "$pub_dir/account-manager-android-arm64-release.apk")
           ipa_sha=$(sha256sum "$pub_dir/account-manager-ios-unsigned.ipa" | awk '{print $1}')
           ipa_size=$(stat -c%s "$pub_dir/account-manager-ios-unsigned.ipa")
 
@@ -329,7 +330,7 @@ jobs:
             --arg win_url "${base_url}/account-manager-windows-x64-setup.exe" \
             --arg win_sha "$win_sha" \
             --argjson win_size "$win_size" \
-            --arg apk_url "${base_url}/account-manager-android-universal-release.apk" \
+            --arg apk_url "${base_url}/account-manager-android-arm64-release.apk" \
             --arg apk_sha "$apk_sha" \
             --argjson apk_size "$apk_size" \
             --arg ipa_url "${base_url}/account-manager-ios-unsigned.ipa" \
@@ -356,7 +357,7 @@ jobs:
                 android: {
                   url: $apk_url,
                   sha256: $apk_sha,
-                  filename: "account-manager-android-universal-release.apk",
+                  filename: "account-manager-android-arm64-release.apk",
                   size: $apk_size
                 },
                 ios: {
@@ -379,7 +380,7 @@ jobs:
             "$pub_dir/account-manager-macos-universal.app.tar.gz"
             "$pub_dir/account-manager-macos-universal.dmg"
             "$pub_dir/account-manager-windows-x64-setup.exe"
-            "$pub_dir/account-manager-android-universal-release.apk"
+            "$pub_dir/account-manager-android-arm64-release.apk"
             "$pub_dir/account-manager-ios-unsigned.ipa"
             "$pub_dir/account-manager-browser-extension.zip"
             "$pub_dir/latest.json"
