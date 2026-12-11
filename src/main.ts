@@ -2572,7 +2572,7 @@ function resolveAccountPresence(
     };
   }
   const quotaState = resolveQuotaState(acc);
-  const resetText = formatShortResetText(acc.quotaDetail?.planSubtext ?? null);
+  const resetText = formatShortResetText(acc.quotaDetail?.planSubtext ?? null, `${acc.providerId}:${acc.uuid}:plan`);
   if (quotaState.status === "critical") {
     return {
       state: "limited",
@@ -2628,11 +2628,12 @@ interface SidebarQuotaSummary {
   wideText: string;
   narrowText: string;
   resetText: string;
+  resetAtMs: number | null;
   title: string;
 }
 
-function formatCompactSidebarReset(raw: string | null): string {
-  const short = formatShortResetText(raw);
+function formatCompactSidebarReset(raw: string | null, identity?: string): string {
+  const short = formatShortResetText(raw, identity, true);
   if (!short) return "";
   if (!/(重置|有效|后|天|小时|分|秒|reset|expire|valid|\d)/i.test(short)) {
     return "";
@@ -2661,7 +2662,9 @@ function buildSidebarQuotaSummary(
           ? "low"
           : "normal";
 
-  const resetText = formatCompactSidebarReset(d?.planSubtext ?? null);
+  const resetIdentity = `${acc.providerId}:${acc.uuid}:plan`;
+  const resetText = formatCompactSidebarReset(d?.planSubtext ?? null, resetIdentity);
+  const resetAtMs = parseQuotaResetTarget(d?.planSubtext ?? null, resetIdentity);
 
   if (tone === "limited") {
     const limitedLabel =
@@ -2672,6 +2675,7 @@ function buildSidebarQuotaSummary(
       wideText: limitedLabel,
       narrowText: t("已限额"),
       resetText,
+      resetAtMs,
       title: [acc.quotaText ? tBackend(acc.quotaText) : limitedLabel, d?.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
     };
   }
@@ -2701,6 +2705,7 @@ function buildSidebarQuotaSummary(
         wideText,
         narrowText,
         resetText,
+        resetAtMs,
         title: [acc.quotaText ? tBackend(acc.quotaText) : wideText, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
       };
     }
@@ -2716,7 +2721,14 @@ function buildSidebarQuotaSummary(
         barPct: extraPct ?? 100,
         wideText: shortExtra,
         narrowText: extraPct !== null ? t("额外 {0}%", extraPct) : t("用额外"),
-        resetText: formatCompactSidebarReset(d.extraSubtext ?? d.planSubtext ?? null),
+        resetText: formatCompactSidebarReset(
+          d.extraSubtext ?? d.planSubtext ?? null,
+          `${acc.providerId}:${acc.uuid}:extra`
+        ),
+        resetAtMs: parseQuotaResetTarget(
+          d.extraSubtext ?? d.planSubtext ?? null,
+          `${acc.providerId}:${acc.uuid}:extra`
+        ),
         title:
           [
             d.extraLabel ? tBackend(d.extraLabel) : "",
@@ -2739,6 +2751,7 @@ function buildSidebarQuotaSummary(
         wideText,
         narrowText: `${usedPct}%`,
         resetText,
+        resetAtMs,
         title: [acc.quotaText ? tBackend(acc.quotaText) : wideText, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
       };
     }
@@ -2754,6 +2767,7 @@ function buildSidebarQuotaSummary(
       wideText: parsedMain,
       narrowText: parsedMain,
       resetText,
+      resetAtMs,
       title: [acc.quotaText ? tBackend(acc.quotaText) : parsedMain, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
     };
   }
@@ -2772,6 +2786,7 @@ function buildSidebarQuotaSummary(
     wideText: text,
     narrowText: usedBar !== null ? `${usedBar}%` : text,
     resetText: "",
+    resetAtMs: null,
     title: text,
   };
 }
@@ -2783,7 +2798,9 @@ function renderSidebarQuotaStrip(acc: AccountRecord, summary: SidebarQuotaSummar
       ? `<span class="wx-quota-bar ${summary.tone}"><i style="width:${summary.barPct}%"></i></span>`
       : "";
   const resetHtml = summary.resetText
-    ? `<span class="wx-quota-reset">${escapeHtml(summary.resetText)}</span>`
+    ? `<span class="wx-quota-reset"${
+        summary.resetAtMs ? ` data-reset-countdown-at="${summary.resetAtMs}" data-reset-countdown-compact="1"` : ""
+      }>${escapeHtml(summary.resetText)}</span>`
     : "";
   return `
     <div class="wx-quota-strip ${summary.tone}" data-quota-hover-provider="${escapeHtml(acc.providerId)}" data-quota-hover-uuid="${escapeHtml(acc.uuid)}">
@@ -2856,7 +2873,7 @@ function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void
   const detailHtml = acc.quotaDetail
     ? `${renderQuotaDetailPanel(acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}${
         acc.quotaDetail.extraSubtext
-          ? `<div class="wx-quota-popover-note">${escapeHtml(tBackend(acc.quotaDetail.extraSubtext))}</div>`
+          ? `<div class="wx-quota-popover-note">${escapeHtml(formatShortResetText(acc.quotaDetail.extraSubtext, `${acc.providerId}:${acc.uuid}:extra`))}</div>`
           : ""
       }`
     : `<div class="wx-quota-popover-fallback">${escapeHtml(tBackend(acc.quotaText || ""))}</div>`;
@@ -4904,9 +4921,155 @@ function compareAccountAvailability(
   return sb.score - sa.score;
 }
 
-function formatShortResetText(raw: string | null): string {
+const quotaResetAnchors = new Map<string, { raw: string; targetMs: number }>();
+
+function parseQuotaResetTarget(raw: string | null, identity?: string): number | null {
+  const clean = (raw ?? "").trim();
+  if (!clean || /从不过期|never expires/i.test(clean)) return null;
+  const now = Date.now();
+  let targetMs: number | null = null;
+
+  if (/即将重置|resetting soon/i.test(clean)) {
+    targetMs = now + 60_000;
+  }
+
+  if (targetMs === null) {
+    const rel = clean.match(
+      /约?\s*(?:(\d+)\s*天)?\s*(?:(\d+)\s*小时)?\s*(?:(\d+)\s*分(?:钟)?)?\s*后重置/
+    );
+    if (rel && (rel[1] || rel[2] || rel[3])) {
+      const mins =
+        Number(rel[1] ?? 0) * 24 * 60 + Number(rel[2] ?? 0) * 60 + Number(rel[3] ?? 0);
+      if (mins > 0) targetMs = now + mins * 60_000;
+    }
+  }
+
+  if (targetMs === null) {
+    const relEn = clean.match(
+      /resets?\s+in\s+~?\s*(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?)?/i
+    );
+    if (relEn && (relEn[1] || relEn[2] || relEn[3])) {
+      const mins =
+        Number(relEn[1] ?? 0) * 24 * 60 + Number(relEn[2] ?? 0) * 60 + Number(relEn[3] ?? 0);
+      if (mins > 0) targetMs = now + mins * 60_000;
+    }
+  }
+
+  if (targetMs === null) {
+    const today = new Date();
+    const atTime = (base: Date, hh = 0, mm = 0) =>
+      new Date(base.getFullYear(), base.getMonth(), base.getDate(), hh, mm).getTime();
+    let m = clean.match(/^(今天|明天)\s*(\d{1,2}):(\d{2})\s*重置$/);
+    if (m) {
+      const base = new Date(today);
+      if (m[1] === "明天") base.setDate(base.getDate() + 1);
+      targetMs = atTime(base, Number(m[2]), Number(m[3]));
+    }
+    if (targetMs === null) {
+      m = clean.match(
+        /^(?:每周限额将在|周限额重置时间[:：]?|将在)?\s*(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2}))?\s*重置$/
+      );
+      if (m) {
+        let year = m[1] ? Number(m[1]) : today.getFullYear();
+        let candidate = new Date(
+          year,
+          Number(m[2]) - 1,
+          Number(m[3]),
+          Number(m[4] ?? 0),
+          Number(m[5] ?? 0)
+        ).getTime();
+        // No year given and the date already passed: it means next year.
+        if (!m[1] && candidate < now - 24 * 3_600_000) {
+          year += 1;
+          candidate = new Date(
+            year,
+            Number(m[2]) - 1,
+            Number(m[3]),
+            Number(m[4] ?? 0),
+            Number(m[5] ?? 0)
+          ).getTime();
+        }
+        targetMs = candidate;
+      }
+    }
+    if (targetMs === null) {
+      m = clean.match(
+        /^(?:每周限额将在|周限额重置时间[:：]?|将在)?\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?\s*重置$/
+      );
+      if (m) {
+        targetMs = new Date(
+          Number(m[1]),
+          Number(m[2]) - 1,
+          Number(m[3]),
+          Number(m[4] ?? 0),
+          Number(m[5] ?? 0)
+        ).getTime();
+      }
+    }
+  }
+
+  if (targetMs === null || !Number.isFinite(targetMs)) return null;
+  // Anchor relative texts ("约 2 天后重置") at first sight so the countdown
+  // actually decreases between quota syncs instead of restarting each render.
+  const key = identity ? `${identity}|${clean}` : clean;
+  const cached = quotaResetAnchors.get(key);
+  if (cached && cached.raw === clean) return cached.targetMs;
+  if (quotaResetAnchors.size > 1000) {
+    const oldest = quotaResetAnchors.keys().next().value;
+    if (oldest) quotaResetAnchors.delete(oldest);
+  }
+  quotaResetAnchors.set(key, { raw: clean, targetMs });
+  return targetMs;
+}
+
+function formatQuotaCountdown(targetMs: number, compact = false): string {
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 60_000) return t("即将重置");
+  const totalMins = Math.ceil(diffMs / 60_000);
+  const days = Math.floor(totalMins / (24 * 60));
+  const hours = Math.floor((totalMins % (24 * 60)) / 60);
+  const mins = totalMins % 60;
+  const duration =
+    days > 0 && hours > 0
+      ? t("{0} 天 {1} 小时", days, hours)
+      : days > 0
+        ? t("{0} 天", days)
+        : hours > 0 && mins > 0
+          ? t("{0} 小时 {1} 分钟", hours, mins)
+          : hours > 0
+            ? t("{0} 小时", hours)
+            : t("{0} 分钟", Math.max(1, mins));
+  return compact ? t("{0}后重置", duration) : t("约 {0} 后重置", duration);
+}
+
+let quotaCountdownTimer: number | null = null;
+
+function ensureQuotaCountdownTimer(): void {
+  if (quotaCountdownTimer !== null) return;
+  quotaCountdownTimer = window.setInterval(() => {
+    document
+      .querySelectorAll<HTMLElement>("[data-reset-countdown-at]")
+      .forEach((el) => {
+        const targetMs = Number(el.dataset.resetCountdownAt);
+        if (!Number.isFinite(targetMs)) return;
+        const next = formatQuotaCountdown(targetMs, el.dataset.resetCountdownCompact === "1");
+        if (el.textContent !== next) el.textContent = next;
+      });
+  }, 30_000);
+}
+
+function formatShortResetText(
+  raw: string | null,
+  identity?: string,
+  compact = false
+): string {
   const clean = (raw ?? "").trim();
   if (!clean) return "";
+  const targetMs = parseQuotaResetTarget(clean, identity);
+  if (targetMs !== null) {
+    ensureQuotaCountdownTimer();
+    return formatQuotaCountdown(targetMs, compact);
+  }
   const m = clean.match(/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*$/);
   if (m && m[1]) {
     const inner = m[1].trim();
@@ -5059,6 +5222,7 @@ function renderQuotaDetailPanel(
       : `<div class="quota-compact-spacer"></div>`;
 
   const rawReset = tBackend(detail.planSubtext ?? "");
+  const resetAtMs = parseQuotaResetTarget(detail.planSubtext ?? null);
   const shortReset = formatShortResetText(detail.planSubtext ?? null);
   const shortExtra = formatShortExtraText(detail, extraDepleted);
   const fullExtraTitle = [
@@ -5073,7 +5237,7 @@ function renderQuotaDetailPanel(
     shortReset || shortExtra
       ? `
         <div class="quota-compact-meta">
-          <span class="quota-sub-text" title="${escapeHtml(rawReset)}">${escapeHtml(shortReset)}</span>
+          <span class="quota-sub-text" title="${escapeHtml(rawReset)}"${resetAtMs ? ` data-reset-countdown-at="${resetAtMs}"` : ""}>${escapeHtml(shortReset)}</span>
           ${shortExtra ? `<span class="quota-extra-pill ${status}" title="${escapeHtml(fullExtraTitle)}">${escapeHtml(shortExtra)}</span>` : ""}
         </div>
       `
@@ -6391,6 +6555,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <select id="modal-language-select" class="modal-input setting-select">
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
+          <option value="id" lang="id" ${getLanguage() === "id" ? "selected" : ""}>Bahasa Indonesia</option>
         </select>
       </label>
       <div class="notify-sound-panel">
@@ -10200,7 +10365,9 @@ function renderNativeDirectStageCard(
     const cueQuotaLabel = acc.quotaDetail
       ? [
           tBackend(acc.quotaDetail.planLabel),
-          tBackend(acc.quotaDetail.planSubtext || acc.quotaDetail.planValue),
+          acc.quotaDetail.planSubtext
+            ? formatShortResetText(acc.quotaDetail.planSubtext, `${acc.providerId}:${acc.uuid}:plan`)
+            : tBackend(acc.quotaDetail.planValue),
           acc.quotaDetail.extraValue ? t("额外 {0}", tBackend(acc.quotaDetail.extraValue)) : "",
         ]
           .filter(Boolean)
@@ -10209,7 +10376,7 @@ function renderNativeDirectStageCard(
         ? tBackend(acc.quotaText)
         : "";
     const cueQuotaTitle = acc.quotaDetail?.extraSubtext
-      ? tBackend(acc.quotaDetail.extraSubtext)
+      ? formatShortResetText(acc.quotaDetail.extraSubtext, `${acc.providerId}:${acc.uuid}:extra`)
       : cueQuotaLabel;
     const subHtml = [
       cookieInfo
@@ -14916,7 +15083,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en") return;
+    if (value !== "zh-CN" && value !== "en" && value !== "id") return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();

@@ -46,8 +46,15 @@ case "$1" in
     fi
     export GOOS=android
     export CGO_LDFLAGS="-Wl,-z,max-page-size=16384"
+    # Optional comma-separated ABI allow-list (e.g. MAAM_ANDROID_ABIS=arm64-v8a
+    # for an arm64-only APK); unset builds every ABI as before.
+    abis="${MAAM_ANDROID_ABIS:-arm64-v8a,armeabi-v7a,x86_64,x86}"
     for spec in 'arm64 arm64-v8a aarch64-linux-android' 'arm armeabi-v7a armv7a-linux-androideabi' 'amd64 x86_64 x86_64-linux-android' '386 x86 i686-linux-android'; do
       read -r arch abi triple <<< "$spec"
+      case ",$abis," in
+        *",$abi,"*) ;;
+        *) continue ;;
+      esac
       mkdir -p "$out_dir/$abi"
       GOARCH="$arch" GOARM=7 CC="$clang_dir/${triple}24-clang" \
         go build "${flags[@]}" -buildmode=c-shared -o "$out_dir/$abi/libdiehao_sing_box.so" .
