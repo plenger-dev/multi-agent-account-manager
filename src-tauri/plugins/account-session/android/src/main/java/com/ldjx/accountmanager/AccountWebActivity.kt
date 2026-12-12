@@ -1147,6 +1147,10 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onPause() {
         stopIdentityProbeLoop()
+        // Backgrounded account page must truly sleep: onPause() per view
+        // does not reliably stop HTML5 media, so pause it explicitly.
+        mainWebView?.let { RecentAccountPages.pausePageMedia(it) }
+        popupWebView?.let { RecentAccountPages.pausePageMedia(it) }
         mainWebView?.onPause()
         popupWebView?.onPause()
         super.onPause()
@@ -1192,12 +1196,14 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
+        // Muse Manager: header ramping gelap menyatu tema aplikasi,
+        // tidak lagi bar putih besar yang menghalangi isi halaman.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#EDEDED"))
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            minimumHeight = dp(52)
+            setBackgroundColor(Color.parseColor("#101418"))
+            setPadding(dp(4), dp(2), dp(6), dp(2))
+            minimumHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1205,8 +1211,15 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         backBtn = Button(this).apply {
-            textSize = 13f
+            textSize = 12.5f
             isAllCaps = false
+            setTextColor(Color.parseColor("#E5E7EB"))
+            background = null
+            minimumWidth = 0
+            minimumHeight = 0
+            minWidth = 0
+            minHeight = 0
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 if (popupWebView != null) {
                     destroyPopupWebView()
@@ -1217,11 +1230,11 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         headerTitleView = TextView(this).apply {
-            setTextColor(Color.parseColor("#191919"))
-            textSize = 15f
+            setTextColor(Color.parseColor("#E5E7EB"))
+            textSize = 13.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(6), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1230,8 +1243,15 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         refreshBtn = Button(this).apply {
-            textSize = 13f
+            textSize = 12.5f
             isAllCaps = false
+            setTextColor(Color.parseColor("#34D399"))
+            background = null
+            minimumWidth = 0
+            minimumHeight = 0
+            minWidth = 0
+            minHeight = 0
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
@@ -1289,9 +1309,9 @@ class AccountWebActivity : AppCompatActivity() {
         val popupHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#F2F5FA"))
-            setPadding(dp(12), dp(6), dp(10), dp(6))
-            minimumHeight = dp(48)
+            setBackgroundColor(Color.parseColor("#101418"))
+            setPadding(dp(8), dp(2), dp(6), dp(2))
+            minimumHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1300,8 +1320,8 @@ class AccountWebActivity : AppCompatActivity() {
 
         popupDomainLabel = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#111827"))
-            textSize = 13f
+            setTextColor(Color.parseColor("#E5E7EB"))
+            textSize = 12.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
@@ -1314,6 +1334,13 @@ class AccountWebActivity : AppCompatActivity() {
         closePopupBtn = Button(this).apply {
             textSize = 12f
             isAllCaps = false
+            setTextColor(Color.parseColor("#E5E7EB"))
+            background = null
+            minimumWidth = 0
+            minimumHeight = 0
+            minWidth = 0
+            minHeight = 0
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 destroyPopupWebView()
             }
@@ -1420,19 +1447,19 @@ class AccountWebActivity : AppCompatActivity() {
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(sysBars.bottom, ime.bottom)
-            topBar.minimumHeight = dp(52) + sysBars.top
+            topBar.minimumHeight = dp(40) + sysBars.top
             topBar.setPadding(
-                dp(10) + sysBars.left,
-                dp(6) + sysBars.top,
-                dp(12) + sysBars.right,
-                dp(6),
+                dp(4) + sysBars.left,
+                dp(2) + sysBars.top,
+                dp(6) + sysBars.right,
+                dp(2),
             )
-            popupHeader.minimumHeight = dp(48) + sysBars.top
+            popupHeader.minimumHeight = dp(40) + sysBars.top
             popupHeader.setPadding(
-                dp(12) + sysBars.left,
-                dp(6) + sysBars.top,
-                dp(10) + sysBars.right,
-                dp(6),
+                dp(8) + sysBars.left,
+                dp(2) + sysBars.top,
+                dp(6) + sysBars.right,
+                dp(2),
             )
             contentFrame.setPadding(sysBars.left, 0, sysBars.right, bottomInset)
             popupWebContainer.setPadding(sysBars.left, 0, sysBars.right, bottomInset)
@@ -1453,12 +1480,12 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
-        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh")
-        closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
-        downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
-        downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts", "← Akun")
+        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh", "Muat ulang")
+        closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close", "Tutup")
+        downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open", "Buka")
+        downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads", "Unduhan")
+        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…", "Memeriksa sesi…")
         loadingView.visibility = View.VISIBLE
 
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {

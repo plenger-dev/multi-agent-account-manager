@@ -42,9 +42,13 @@ import kotlin.concurrent.thread
 internal object AccountSessionLanguage {
     private const val PREFS_NAME = "maam_ui_prefs"
     private const val PREF_ENGLISH_KEY = "ui_english"
+    private const val PREF_LANGUAGE_KEY = "ui_language"
 
     @Volatile
     var english = Locale.getDefault().language != "zh"
+
+    @Volatile
+    var indonesian = Locale.getDefault().language == "id"
 
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -53,31 +57,52 @@ internal object AccountSessionLanguage {
         } else {
             Locale.getDefault().language != "zh"
         }
+        indonesian = when (prefs.getString(PREF_LANGUAGE_KEY, null)) {
+            "id" -> true
+            null -> Locale.getDefault().language == "id"
+            else -> false
+        }
     }
 
-    fun setEnglish(context: Context, value: Boolean) {
+    fun setEnglish(context: Context, value: Boolean, language: String = "") {
         english = value
+        if (language.isNotEmpty()) indonesian = language == "id"
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(PREF_ENGLISH_KEY, value)
+            .apply {
+                if (language.isNotEmpty()) putString(PREF_LANGUAGE_KEY, language)
+            }
             .apply()
     }
 
     fun text(chinese: String, english: String): String = if (this.english) english else chinese
 
+    fun text(chinese: String, english: String, indonesian: String): String =
+        if (this.indonesian) indonesian else text(chinese, english)
+
     fun localizeTitle(raw: String): String {
+        if (indonesian) {
+            return raw
+                .replace("小豆 · 豆包", "Xiaodou · Doubao")
+                .replace("小豆", "Xiaodou")
+                .replace("已登录账号", "Akun yang sudah login")
+                .replace("待登录账号", "Akun belum login")
+        }
         if (!this.english) return raw
         return raw
             .replace("小豆 · 豆包", "Xiaodou · Doubao")
             .replace("小豆", "Xiaodou")
             .replace("已登录账号", "Signed-in account")
+            .replace("待登录账号", "Account not signed in yet")
     }
 }
 
 @InvokeArg
 class UiLanguageArgs {
     var english: Boolean = false
+    var language: String = ""
 }
 
 @InvokeArg
@@ -244,7 +269,8 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun setUiLanguage(invoke: Invoke) {
-        AccountSessionLanguage.setEnglish(activity, invoke.parseArgs(UiLanguageArgs::class.java).english)
+        val args = invoke.parseArgs(UiLanguageArgs::class.java)
+        AccountSessionLanguage.setEnglish(activity, args.english, args.language)
         invoke.resolve(JSObject())
     }
 

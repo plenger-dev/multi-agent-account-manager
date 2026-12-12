@@ -7906,7 +7906,8 @@ body,
 .wx-quota-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   min-width: 0;
   margin-top: 3px;
   line-height: 1.25;
@@ -7984,7 +7985,7 @@ body,
 .wx-quota-reset {
   margin-left: auto;
   flex: 0 1 auto;
-  max-width: 56%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 10.5px;
@@ -12125,4 +12126,162 @@ body.wx-col-resizing * {
   font-size: 11px;
   color: var(--danger);
   word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .wx-quota-reset {
+    flex-basis: 100%;
+    margin-left: 44px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* Muse Manager UI sederhana: saklar besar, diagram alur proxy, lipatan lanjutan.
+   Warna ikut APK: tema gelap + aksen hijau (--online). */
+.mm-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-bg, var(--surface));
+  margin: 8px 0;
+}
+.mm-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.mm-toggle-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mm-toggle-text small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.mm-toggle-state {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.mm-toggle-state.is-on {
+  color: var(--online, #10b981);
+}
+.mm-switch {
+  flex: none;
+  width: 52px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease;
+}
+.mm-switch.is-on {
+  background: var(--online, #10b981);
+  border-color: var(--online, #10b981);
+}
+.mm-switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mm-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s ease;
+}
+.mm-switch.is-on .mm-switch-knob {
+  left: 24px;
+}
+.mm-add-account-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px;
+  margin: 10px 0 2px;
+  border-radius: 12px;
+  border: none;
+  background: var(--online, #10b981);
+  color: #fff;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mm-add-account-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.mm-flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 2px;
+}
+.mm-flow-box {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--online, #10b981) 55%, var(--border));
+  background: color-mix(in srgb, var(--online, #10b981) 12%, var(--card-bg, var(--surface)));
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mm-flow-box.is-dimmed {
+  opacity: 0.38;
+  border-color: var(--border);
+  background: transparent;
+}
+.mm-flow-arrow {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.mm-manual-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0;
+}
+.mm-manual-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.mm-manual-preview {
+  word-break: break-all;
+}
+.mm-advanced {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.mm-advanced > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 4px 0;
 }

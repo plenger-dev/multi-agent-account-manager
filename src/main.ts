@@ -15,7 +15,16 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
-  return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
+  return clean === "已登录账号" || clean === "待登录账号" ? t(clean) : (alias ?? "");
+}
+
+// Built-in prompt templates are seeded into user data in Chinese. Localize
+// them at display/insert time only while they still match the shipped
+// defaults (t() returns the source unchanged for anything the user edited,
+// and for the Chinese UI itself), so user edits are never overwritten.
+function localizePromptTemplate(tpl: PromptTemplate): PromptTemplate {
+  if (!tpl.id.startsWith("builtin-")) return tpl;
+  return { ...tpl, title: t(tpl.title), content: t(tpl.content) };
 }
 import "./styles.css";
 import type {
@@ -83,6 +92,7 @@ import type {
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
+  proxyEnabledDraft?: boolean;
   proxyViaRelayDraft?: boolean;
   proxyPoolIdDraft: string;
   proxyPoolNodeIdDraft: string;
@@ -2339,6 +2349,111 @@ function setChatPlatformFilter(next: string): void {
 }
 
 const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
+// Muse Manager: di Android, platform selain Muse disembunyikan di Kontak
+// secara bawaan (akun yang sudah ada tetap tampil). Saklar ini memunculkannya lagi.
+const SHOW_OTHER_PLATFORMS_KEY = "maam_show_other_platforms_v1";
+let showOtherPlatforms = (() => {
+  try {
+    return localStorage.getItem(SHOW_OTHER_PLATFORMS_KEY) === "1";
+  } catch {
+    return false;
+  }
+})();
+
+function renderMmSwitch(checked: boolean, dataAttr: string): string {
+  return `<button class="mm-switch ${checked ? "is-on" : ""}" ${dataAttr} type="button" role="switch" aria-checked="${checked ? "true" : "false"}"><span class="mm-switch-knob"></span></button>`;
+}
+
+// Node manual: kolom IP/Port/Username/Password/Jenis disusun jadi URL proxy
+// yang sama seperti format tersimpan (http://user:pass@ip:port). Format
+// tersimpan tidak berubah.
+interface ManualProxyParts {
+  scheme: string;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+}
+
+function parseManualProxyUrl(url: string): ManualProxyParts {
+  const fallback: ManualProxyParts = {
+    scheme: "socks5",
+    host: "",
+    port: "",
+    username: "",
+    password: "",
+  };
+  const trimmed = url.trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    return {
+      scheme: parsed.protocol.replace(":", "") || "socks5",
+      host: parsed.hostname,
+      port: parsed.port,
+      username: decodeURIComponent(parsed.username),
+      password: decodeURIComponent(parsed.password),
+    };
+  } catch {
+    return { ...fallback, host: trimmed };
+  }
+}
+
+function composeManualProxyUrl(parts: ManualProxyParts): string {
+  const host = parts.host.trim();
+  if (!host) return "";
+  const auth = parts.username.trim()
+    ? `${encodeURIComponent(parts.username.trim())}${parts.password ? `:${encodeURIComponent(parts.password)}` : ""}@`
+    : "";
+  const port = parts.port.trim() ? `:${parts.port.trim()}` : "";
+  return `${parts.scheme}://${auth}${host}${port}`;
+}
+
+function renderManualProxyFields(
+  target: "account" | "relay",
+  url: string,
+  disabled: boolean
+): string {
+  const parts = parseManualProxyUrl(url);
+  const dis = disabled ? "disabled" : "";
+  const field = (name: keyof ManualProxyParts, label: string, value: string, extra = "") => `
+    <label class="mm-manual-field">
+      <span>${label}</span>
+      <input class="modal-input" data-manual-proxy="${target}" data-manual-part="${name}" value="${escapeHtml(value)}" autocomplete="off" spellcheck="false" ${extra} ${dis} />
+    </label>`;
+  return `
+    <div class="mm-manual-grid">
+      <label class="mm-manual-field">
+        <span>${tHtml("类型")}</span>
+        <select class="modal-input modal-select" data-manual-proxy="${target}" data-manual-part="scheme" ${dis}>
+          ${["http", "https", "socks5"]
+            .map(
+              (s) =>
+                `<option value="${s}" ${parts.scheme === s ? "selected" : ""}>${s.toUpperCase()}</option>`
+            )
+            .join("")}
+        </select>
+      </label>
+      ${field("host", "IP / Host", parts.host, `placeholder="103.1.2.3"`)}
+      ${field("port", "Port", parts.port, `placeholder="8080" inputmode="numeric"`)}
+      ${field("username", t("用户名（可选）"), parts.username)}
+      ${field("password", t("密码（可选）"), parts.password, `type="password"`)}
+    </div>
+    ${url.trim() ? `<div class="modal-hint mm-manual-preview">${escapeHtml(url.trim())}</div>` : ""}
+  `;
+}
+
+function renderProxyFlowDiagram(relayOn: boolean): string {
+  const box = (label: string, dimmed = false) =>
+    `<span class="mm-flow-box ${dimmed ? "is-dimmed" : ""}">${label}</span>`;
+  const arrow = `<span class="mm-flow-arrow">→</span>`;
+  return `
+    <div class="mm-flow" aria-label="${tHtml("代理线路图")}">
+      ${box(t("手机"))}${arrow}${box(t("前置线路"), !relayOn)}${arrow}${box(t("账号节点"))}${arrow}${box(t("目标"))}
+    </div>
+    <div class="modal-hint">${relayOn ? tHtml("两层代理：先经前置线路，再经账号节点。") : tHtml("一层代理：直接经账号节点。开启前置线路后变为两层。")}</div>
+  `;
+}
 type DesktopTab = "chats" | "contacts" | "pools" | "notes";
 let desktopTab: DesktopTab = "chats";
 let desktopSearchQuery = "";
@@ -5051,17 +5166,24 @@ function formatQuotaCountdown(targetMs: number, compact = false): string {
 
 let quotaCountdownTimer: number | null = null;
 
+function refreshQuotaCountdownLabels(): void {
+  document
+    .querySelectorAll<HTMLElement>("[data-reset-countdown-at]")
+    .forEach((el) => {
+      const targetMs = Number(el.dataset.resetCountdownAt);
+      if (!Number.isFinite(targetMs)) return;
+      const next = formatQuotaCountdown(targetMs, el.dataset.resetCountdownCompact === "1");
+      if (el.textContent !== next) el.textContent = next;
+    });
+}
+
 function ensureQuotaCountdownTimer(): void {
   if (quotaCountdownTimer !== null) return;
+  // Hemat baterai: label hitung mundur tidak diperbarui saat aplikasi di
+  // latar belakang; langsung disegarkan saat kembali ke depan.
   quotaCountdownTimer = window.setInterval(() => {
-    document
-      .querySelectorAll<HTMLElement>("[data-reset-countdown-at]")
-      .forEach((el) => {
-        const targetMs = Number(el.dataset.resetCountdownAt);
-        if (!Number.isFinite(targetMs)) return;
-        const next = formatQuotaCountdown(targetMs, el.dataset.resetCountdownCompact === "1");
-        if (el.textContent !== next) el.textContent = next;
-      });
+    if (document.hidden) return;
+    refreshQuotaCountdownLabels();
   }, 30_000);
 }
 
@@ -6669,6 +6791,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             .join("")}
         </div>
         <div class="modal-hint">${tHtml("同时保持活跃的账号网页总数（1–6，默认 2，含当前账号）；调大将增加内存占用，低内存时系统仍会自动释放。")}</div>
+        <div class="modal-hint">${tHtml("省电提示：未打开的账号页面会被休眠（暂停视频与动画），任务仍在服务器上继续。设为 1 个最省电。")}</div>
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
@@ -6990,6 +7113,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
           ${supportsProxy ? `
+            ${(() => {
+              const proxyOn =
+                modal.proxyEnabledDraft ??
+                Boolean(selectedPool || modal.proxyDraft.trim());
+              return `
+            <div class="mm-toggle-row">
+              <span class="mm-toggle-text">
+                <strong>${tHtml("使用代理")}</strong>
+                <small>${tHtml("代理只在本应用内生效，不是 VPN。不要用免费公开代理登录。")}</small>
+              </span>
+              <span class="mm-toggle-state ${proxyOn ? "is-on" : ""}">${proxyOn ? tHtml("已开启") : tHtml("已关闭")}</span>
+              ${renderMmSwitch(proxyOn, `id="modal-proxy-enabled-switch"`)}
+            </div>
+            ${proxyOn ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -7021,19 +7158,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   </div>
                 `
                 : `
-                  <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
+                  <label class="modal-desc">${tHtml("手动节点（填写 IP 与 Port）")}</label>
+                  ${renderManualProxyFields("account", modal.proxyDraft, saving)}
                   <div class="proxy-input-row">
-                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
                     ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
                   ${
                     state.platform !== "ios"
                       ? `
-                        <label class="modal-check-row">
-                          <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
-                          <span>${tHtml("经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）")}</span>
-                        </label>
+                        <div class="mm-toggle-row">
+                          <span class="mm-toggle-text">
+                            <strong>${tHtml("经前置线路（两层代理）")}</strong>
+                            <small>${tHtml("先经前置线路，再经本账号节点。")}</small>
+                          </span>
+                          <span class="mm-toggle-state ${modal.proxyViaRelayDraft ? "is-on" : ""}">${modal.proxyViaRelayDraft ? tHtml("已开启") : tHtml("已关闭")}</span>
+                          ${renderMmSwitch(Boolean(modal.proxyViaRelayDraft), `id="modal-proxy-via-relay-switch"`)}
+                        </div>
+                        ${renderProxyFlowDiagram(Boolean(modal.proxyViaRelayDraft && state.settings.relayProxy?.enabled))}
                         ${
                           modal.proxyViaRelayDraft
                             ? `<div class="modal-hint">${
@@ -7049,7 +7191,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 `
             }
             ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
-            <div class="modal-hint">${
+            <details class="mm-advanced">
+              <summary>${tHtml("高级设置")}</summary>
+              <div class="modal-hint">${
               selectedPool
                 ? tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")
                 : tHtml(
@@ -7059,7 +7203,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     "<code>{short_uuid}</code>"
                   )
             }</div>
+            </details>
+            ` : ""}
+            `;
+            })()}
           ` : ""}
+          <details class="mm-advanced">
+            <summary>${tHtml("高级设置")}</summary>
           <label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
           <div class="preset-chips">
@@ -7069,6 +7219,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ).join("")}
           </div>
           <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
+          </details>
           ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse" || (currentAcc?.providerId === "dot" && !isMobilePlatform(platform))) ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -8009,15 +8160,22 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card proxy-pool-modal">
           <div class="modal-title">${tHtml("路由器代理池（多对多绑定）")}</div>
+          <div class="modal-hint">${tHtml("代理只在本应用内生效，不是 VPN。不要用免费公开代理登录。")}</div>
           ${
             isDesktop || platform === "android"
               ? `
                 <div class="relay-proxy-card">
+                  <div class="mm-toggle-row">
+                    <span class="mm-toggle-text">
+                      <strong>${tHtml("全局前置线路")}</strong>
+                      <small>${tHtml("两层代理的第一层。关掉时只有一层。")}</small>
+                    </span>
+                    <span class="mm-toggle-state ${ppModal.relayEnabledDraft ? "is-on" : ""}">${ppModal.relayEnabledDraft ? tHtml("已开启") : tHtml("已关闭")}</span>
+                    ${renderMmSwitch(ppModal.relayEnabledDraft, `id="relay-enabled-switch" ${relayBusy ? "disabled" : ""}`)}
+                  </div>
+                  ${renderProxyFlowDiagram(ppModal.relayEnabledDraft)}
                   <div class="relay-proxy-head">
-                    <label class="relay-proxy-title-row">
-                      <input id="relay-enabled-checkbox" type="checkbox" ${ppModal.relayEnabledDraft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
-                      <span>${tHtml("全局前置线路代理（二级中转，免开本机系统代理）")}</span>
-                    </label>
+                    <span></span>
                     <button id="relay-save-btn" class="btn mini-test-btn" type="button" ${relayBusy ? "disabled" : ""}>${relayBusy ? t("保存中...") : t("保存前置线路")}</button>
                   </div>
                   <div class="relay-proxy-grid">
@@ -8051,12 +8209,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         `
                         : `
                           <div>
-                            <label class="modal-desc" for="relay-manual-url-input">${tHtml("手填节点地址")}</label>
-                            <input id="relay-manual-url-input" class="modal-input" maxlength="512" placeholder="http:// / https:// / socks5://..." value="${escapeHtml(ppModal.relayManualUrlDraft)}" autocomplete="off" spellcheck="false" ${relayBusy ? "disabled" : ""} />
+                            <label class="modal-desc">${tHtml("手动节点（填写 IP 与 Port）")}</label>
+                            ${renderManualProxyFields("relay", ppModal.relayManualUrlDraft, relayBusy)}
                           </div>
                         `
                     }
                   </div>
+                  <details class="mm-advanced">
+                    <summary>${tHtml("高级设置")}</summary>
                   ${
                     isDesktop
                       ? `<label class="pool-bypass-tun-row" style="margin-top:0">
@@ -8069,6 +8229,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <input id="relay-enable-ipv6-checkbox" type="checkbox" ${ppModal.relayEnableIpv6Draft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
                     <span>${tHtml("开启 IPv6 双栈支持（允许节点与 DNS 解析 IPv6）")}</span>
                   </label>
+                  </details>
                   ${platform === "android" ? `<div class="modal-hint">${tHtml("安卓：代理池节点自动经前置线路中转；无代理账号走前置线路；独立落地代理需在账号里开启经前置线路。线路不可用时拦截直连。")}</div>` : ""}
                   ${ppModal.relayError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.relayError))}</div>` : ""}
                   ${ppModal.relaySavedMsg ? `<div class="relay-proxy-status">${escapeHtml(tBackend(ppModal.relaySavedMsg))}</div>` : ""}
@@ -8143,7 +8304,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     `
                     : `
                       <textarea id="pool-proxies-input" class="modal-input pool-textarea" rows="4" placeholder="http://{account}:TOKEN@127.0.0.1:2260&#10;https://user:pass@proxy.example.com:8443&#10;http://127.0.0.1:17891-17895&#10;socks5://user:pass@1.2.3.4:1080" spellcheck="false" ${saving ? "disabled" : ""}>${escapeHtml(ppModal.proxiesDraft)}</textarea>
-                      <div class="modal-hint">${tHtml("支持纯动态入口（如 socks5://user:pass@host:1000）及模板占位符：{0}（按账号粘性会话，可一键换 IP）、{1}（按连接随机换 IP）", "<code>{session}</code>", "<code>{rand}</code>")}</div>
                       ${
                         ppModal.testResults && ppModal.testResults.length > 0
                           ? `<div class="pool-test-list">
@@ -8160,6 +8320,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 }
               </div>
               ${ppModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.error))}</div>` : ""}
+              <details class="mm-advanced">
+                <summary>${tHtml("高级设置")}</summary>
               <label class="modal-desc" for="pool-timezone-input">${tHtml("联动默认时区（可选）")}</label>
               <input id="pool-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("如 America/Los_Angeles（新绑定账号自动应用）")}" value="${escapeHtml(ppModal.timezoneDraft)}" ${saving ? "disabled" : ""} />
               <div class="preset-chips">
@@ -8179,6 +8341,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <input id="pool-dynamic-rotating-checkbox" type="checkbox" ${ppModal.dynamicRotatingDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
                 <span>${tHtml("动态轮换模式（按请求/连接自动换 IP，适配住宅动态代理；同代理保活不冲突）")}</span>
               </label>
+              <div class="modal-hint">${tHtml("支持纯动态入口（如 socks5://user:pass@host:1000）及模板占位符：{0}（按账号粘性会话，可一键换 IP）、{1}（按连接随机换 IP）", "<code>{session}</code>", "<code>{rand}</code>")}</div>
+              </details>
             </div>
             <div class="proxy-pool-col">
               <div class="pool-label-row">
@@ -8227,6 +8391,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         .join("")
                 }
               </div>
+              <details class="mm-advanced">
+                <summary>${tHtml("高级设置")}</summary>
               <div class="modal-hint">${tHtml(
                 "支持端口区间与 Resin 粘性会话模板：用户名可用 {0}（自动派生为 {1}）、{2}、{3}、{4}。故障时自动切换池内节点，全部不可用时拦截保护不走直连。",
                 "<code>{account}</code>",
@@ -8235,6 +8401,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 "<code>{short_uuid}</code>",
                 "<code>{alias}</code>"
               )}</div>
+              </details>
             </div>
           </div>
           <div class="modal-footer">
@@ -8306,7 +8473,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (modal.kind === "prompt-templates") {
     const tModal = modal;
     const saving = Boolean(tModal.saving);
-    const templates: PromptTemplate[] = state.promptTemplates ?? [];
+    const templates: PromptTemplate[] = (state.promptTemplates ?? []).map(localizePromptTemplate);
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
@@ -9423,6 +9590,18 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     .map((p, pIdx) => {
       const groupKey = `provider:${p.id}`;
       const allProviderAccs = state.accounts.filter((a) => a.providerId === p.id);
+      // Muse Manager (Android): sembunyikan platform selain Muse yang belum
+      // punya akun, kecuali saklar "Tampilkan platform lain" dinyalakan atau
+      // sedang mencari. Akun yang sudah ada tidak pernah disembunyikan.
+      if (
+        state.platform === "android" &&
+        !showOtherPlatforms &&
+        !query &&
+        p.id !== "muse" &&
+        allProviderAccs.length === 0
+      ) {
+        return "";
+      }
       const filteredAccs = query
         ? allProviderAccs.filter(
             (a) =>
@@ -9492,7 +9671,11 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     : extAgents;
   const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
   const extSectionHtml =
-    query && filteredExts.length === 0
+    (query && filteredExts.length === 0) ||
+    (state.platform === "android" &&
+      !showOtherPlatforms &&
+      !query &&
+      extAgents.length === 0)
       ? ""
       : `
         <div class="qq-section">
@@ -9552,6 +9735,16 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         ${groupsHtml}
         ${providerSectionsHtml}
         ${extSectionHtml}
+        ${state.platform === "android" ? `
+        <button class="mm-add-account-btn" data-quick-add-provider="muse" type="button">${ICON_PLUS}<span>${tHtml("新增 Muse 账号")}</span></button>
+        <div class="mm-toggle-row">
+          <span class="mm-toggle-text">
+            <strong>${tHtml("显示其他平台")}</strong>
+            <small>${tHtml("Instinct、Grok、Hark、ChatGPT 等。关掉时只显示 Muse，已有账号不受影响。")}</small>
+          </span>
+          <span class="mm-toggle-state ${showOtherPlatforms ? "is-on" : ""}">${showOtherPlatforms ? tHtml("已开启") : tHtml("已关闭")}</span>
+          ${renderMmSwitch(showOtherPlatforms, `data-mm-toggle="other-platforms"`)}
+        </div>` : ""}
       </div>
     </div>
   `;
@@ -13076,6 +13269,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelectorAll<HTMLElement>("[data-mm-toggle]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (btn.dataset.mmToggle === "other-platforms") {
+        showOtherPlatforms = !showOtherPlatforms;
+        try {
+          localStorage.setItem(SHOW_OTHER_PLATFORMS_KEY, showOtherPlatforms ? "1" : "0");
+        } catch {
+          // ignore storage errors
+        }
+        rerenderPreservingScroll();
+      }
+    });
+  });
+
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     mobileQuickMenuOpen = !mobileQuickMenuOpen;
@@ -14554,7 +14762,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     menuEl: HTMLElement | null,
     onDraftChange: (nextVal: string) => void
   ): { isOpen: () => boolean; handleKeyDown: (ev: KeyboardEvent) => boolean } => {
-    const templates = state.promptTemplates ?? [];
+    const templates = (state.promptTemplates ?? []).map(localizePromptTemplate);
     let activeStart = -1;
     let activeIdx = 0;
     let filtered: PromptTemplate[] = [];
@@ -16296,9 +16504,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#settings-open-proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
 
   if (modal.kind === "proxy-pool") {
-    document.querySelector<HTMLInputElement>("#relay-enabled-checkbox")?.addEventListener("change", (ev) => {
+    document.querySelector("#relay-enabled-switch")?.addEventListener("click", () => {
       if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
-      modal.relayEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
+      modal.relayEnabledDraft = !modal.relayEnabledDraft;
       modal.relayError = undefined;
       modal.relaySavedMsg = undefined;
       render();
@@ -16314,12 +16522,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector<HTMLSelectElement>("#relay-node-select")?.addEventListener("change", (ev) => {
       if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
       modal.relayNodeIdDraft = (ev.currentTarget as HTMLSelectElement).value;
-      modal.relayError = undefined;
-      modal.relaySavedMsg = undefined;
-    });
-    document.querySelector<HTMLInputElement>("#relay-manual-url-input")?.addEventListener("input", (ev) => {
-      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
-      modal.relayManualUrlDraft = (ev.currentTarget as HTMLInputElement).value;
       modal.relayError = undefined;
       modal.relaySavedMsg = undefined;
     });
@@ -18285,13 +18487,69 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelector<HTMLInputElement>("#modal-proxy-via-relay-toggle")?.addEventListener("change", (ev) => {
+  document.querySelector("#modal-proxy-enabled-switch")?.addEventListener("click", () => {
     if (modal.kind !== "add" && modal.kind !== "rename") return;
-    modal.proxyViaRelayDraft = (ev.currentTarget as HTMLInputElement).checked;
+    const currentlyOn =
+      modal.proxyEnabledDraft ??
+      Boolean(modal.proxyPoolIdDraft || modal.proxyDraft.trim());
+    modal.proxyEnabledDraft = !currentlyOn;
+    if (!modal.proxyEnabledDraft) {
+      // Saklar mati = proxy akun dikosongkan (internet biasa).
+      modal.proxyDraft = "";
+      modal.proxyPoolIdDraft = "";
+      modal.proxyPoolNodeIdDraft = "";
+      modal.proxyViaRelayDraft = false;
+    }
     modal.proxyTestResult = null;
     modal.error = undefined;
     render();
   });
+
+  document.querySelector("#modal-proxy-via-relay-switch")?.addEventListener("click", () => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.proxyViaRelayDraft = !modal.proxyViaRelayDraft;
+    modal.proxyTestResult = null;
+    modal.error = undefined;
+    render();
+  });
+
+  document
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-manual-proxy]")
+    .forEach((field) => {
+      field.addEventListener("input", () => {
+        const target = field.dataset.manualProxy;
+        const part = field.dataset.manualPart as keyof ManualProxyParts | undefined;
+        if (!part) return;
+        const readParts = (url: string): ManualProxyParts => {
+          const parts = parseManualProxyUrl(url);
+          document
+            .querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+              `[data-manual-proxy="${target}"]`
+            )
+            .forEach((el) => {
+              const key = el.dataset.manualPart as keyof ManualProxyParts;
+              parts[key] = el.value;
+            });
+          return parts;
+        };
+        if (target === "account" && (modal.kind === "add" || modal.kind === "rename")) {
+          modal.proxyDraft = composeManualProxyUrl(readParts(modal.proxyDraft));
+          modal.proxyEnabledDraft = true;
+          modal.proxyTestResult = null;
+          document.querySelector("#proxy-test-result")?.remove();
+          const preview = document.querySelector(".mm-manual-preview");
+          if (preview) preview.textContent = modal.proxyDraft;
+        } else if (target === "relay" && modal.kind === "proxy-pool") {
+          modal.relayManualUrlDraft = composeManualProxyUrl(
+            readParts(modal.relayManualUrlDraft)
+          );
+          modal.relayError = undefined;
+          modal.relaySavedMsg = undefined;
+          const preview = document.querySelector(".mm-manual-preview");
+          if (preview) preview.textContent = modal.relayManualUrlDraft;
+        }
+      });
+    });
 
   document.querySelector("#proxy-rotate-session-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
@@ -20738,8 +20996,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-edit-tpl-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "prompt-templates" || modal.saving) return;
-      const tpl = (state.promptTemplates ?? []).find((t) => t.id === btn.dataset.editTplId);
-      if (!tpl) return;
+      const found = (state.promptTemplates ?? []).find((t) => t.id === btn.dataset.editTplId);
+      if (!found) return;
+      const tpl = localizePromptTemplate(found);
       modal.editingId = tpl.id;
       modal.shortcutDraft = tpl.shortcut;
       modal.titleDraft = tpl.title;
@@ -21462,6 +21721,7 @@ async function bootstrap(): Promise<void> {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      refreshQuotaCountdownLabels();
       if (clearUnreadForActiveSelection(snapshot)) {
         rerenderPreservingScroll();
       }

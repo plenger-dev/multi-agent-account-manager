@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -20,6 +21,21 @@ import androidx.webkit.WebViewCompat
 internal object RecentAccountPages : ComponentCallbacks2 {
     private const val DEFAULT_MAX_ACCOUNT_PAGES = 2
     private const val DEFAULT_IDLE_RECLAIM_MINS = 30
+    private const val PAUSE_MEDIA_SCRIPT = """
+        (function () {
+          function pauseIn(doc) {
+            try {
+              doc.querySelectorAll('video, audio').forEach(function (m) {
+                try { m.pause(); } catch (e) {}
+              });
+              doc.querySelectorAll('iframe').forEach(function (f) {
+                try { if (f.contentDocument) pauseIn(f.contentDocument); } catch (e) {}
+              });
+            } catch (e) {}
+          }
+          pauseIn(document);
+        })()
+    """
     private data class Entry(
         val view: WebView,
         val expiresAt: Long?,
@@ -106,6 +122,25 @@ internal object RecentAccountPages : ComponentCallbacks2 {
         trim((maxAccountPages - 1).coerceAtLeast(0))
     }
 
+    /**
+     * Pause HTML5 media in a page that is about to sleep.
+     *
+     * WebView.onPause() alone does not reliably stop <video>/<audio>
+     * playback (mediaPlaybackRequiresUserGesture is off), so a parked or
+     * backgrounded page could keep decoding media and holding audio focus.
+     * This only pauses media elements; page state, timers and network are
+     * untouched, so reopening the warm page behaves as before. Cross-origin
+     * iframes cannot be reached and are skipped.
+     *
+     * Deliberately NOT used: WebView.pauseTimers(). It is process-global and
+     * would also freeze the Tauri manager UI, the visible account page and a
+     * running group-fallback turn. Per-view onPause() plus INVISIBLE (hidden
+     * page: Chromium throttles its timers/animations) is the safe subset.
+     */
+    fun pausePageMedia(view: WebView) {
+        runCatching { view.evaluateJavascript(PAUSE_MEDIA_SCRIPT, null) }
+    }
+
     fun park(view: WebView, spec: AndroidAccountSessionSpec) {
         if (!canRetain(view.context)) {
             trim(0)
@@ -117,7 +152,18 @@ internal object RecentAccountPages : ComponentCallbacks2 {
             return
         }
         view.webViewClient = parkedClient
+        // Enforce the sleeping state here so it holds for every caller:
+        // hidden (timer/animation throttling), media paused, then per-view
+        // pause. Callers resume with onResume() only after the proxy
+        // override for the reopened page is in place.
+        view.visibility = View.INVISIBLE
+        pausePageMedia(view)
         view.onPause()
+        // Persist this profile's cookies now: a parked renderer is WAIVED
+        // and may be reclaimed, and the process may be killed while the page
+        // sleeps. flush() is asynchronous and only writes on park (account
+        // switch / group turn end), never on a timer.
+        runCatching { WebViewCompat.getProfile(view).cookieManager.flush() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
         }
