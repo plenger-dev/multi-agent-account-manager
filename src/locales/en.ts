@@ -1000,6 +1000,7 @@ export const english = {
   "经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）": "Route via global relay proxy (2-hop chain: Relay -> Landing IP)",
   "当前已启用前置线路；开启后本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。": "Global relay is active. Traffic chains Relay -> Landing IP inside sing-box without needing Clash/Shadowrocket.",
   "尚未在「代理池」中启用全局前置线路；请先在右上角「代理池」设置并开启前置中转。": "Global relay is not enabled yet. Configure and enable it in the Proxy Pool modal first.",
+  "安卓：代理池节点自动经前置线路中转；无代理账号走前置线路；独立落地代理需在账号里开启经前置线路。线路不可用时拦截直连。": "Android: proxy-pool nodes automatically chain through the relay; accounts without a proxy use the relay; a standalone landing proxy must enable the via-relay option on the account. If the relay fails, direct connections are blocked.",
   "全局前置线路已保存": "Global relay proxy saved",
   "角色": "Role",
   "未拉取 Agent，点右侧同步或直接发送自动创建": "No Agents synced yet. Click Sync or send a message to initialize.",

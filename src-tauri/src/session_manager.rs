@@ -6933,6 +6933,14 @@ impl SessionManager {
       return Ok(None);
     };
     let sb_nodes = crate::singbox_sidecar::get_pool_local_nodes(&pool.id);
+    #[cfg(mobile)]
+    let relay_local = if store.settings.relay_proxy.enabled {
+      Some(crate::singbox_sidecar::get_relay_local_proxy().ok_or_else(|| {
+        "全局前置线路尚未启动，已阻止代理池直连".to_string()
+      })?)
+    } else {
+      None
+    };
     let mut candidates: Vec<(String, String, Url)> =
       Vec::with_capacity(pool.proxies.len() + sb_nodes.len());
     for raw in &pool.proxies {
@@ -6945,6 +6953,20 @@ impl SessionManager {
         expand_rand,
       );
       if let Some(url) = platform::parse_account_proxy(&resolved)? {
+        #[cfg(mobile)]
+        let url = if let Some(relay_local) = relay_local.as_ref() {
+          let relay = &store.settings.relay_proxy;
+          let is_relay_source = (relay.pool_id.as_deref() == Some(pool.id.as_str())
+            && relay.node_id.as_deref() == Some(format!("manual:{raw}").as_str()))
+            || relay.manual_url.as_deref().map(str::trim) == Some(raw.trim());
+          if is_relay_source {
+            url
+          } else {
+            crate::proxy_bridge::resolve_chained_http_proxy(&url, relay_local)?
+          }
+        } else {
+          url
+        };
         candidates.push((format!("manual:{raw}"), raw.clone(), url));
       }
     }
@@ -7035,13 +7057,26 @@ impl SessionManager {
     if account.proxy_pool_id.is_none()
       && account.proxy_via_relay
       && !resolved_single.trim().is_empty()
-      && store.settings.relay_proxy.enabled
     {
-      if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
-        return Ok(Some(chained));
+      if !store.settings.relay_proxy.enabled {
+        return Err(
+          "该账号已开启经前置线路，但全局前置线路未启用，已阻止落地代理直连".to_string(),
+        );
       }
+      return crate::singbox_sidecar::get_chained_account_proxy(&account.uuid)
+        .map(Some)
+        .ok_or_else(|| {
+          "链式代理尚未启动或落地代理无效，已阻止落地代理直连".to_string()
+        });
     }
-    platform::parse_account_proxy(&resolved_single)
+    let parsed_single = platform::parse_account_proxy(&resolved_single)?;
+    #[cfg(mobile)]
+    if parsed_single.is_none() && store.settings.relay_proxy.enabled {
+      return crate::singbox_sidecar::get_relay_local_proxy()
+        .map(Some)
+        .ok_or_else(|| "全局前置线路尚未启动，已阻止直连".to_string());
+    }
+    Ok(parsed_single)
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -7173,14 +7208,16 @@ impl SessionManager {
       let _ = app;
       static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
       let _sync_guard = SYNC_LOCK.lock().await;
-      let (pools, enable_ipv6) = {
+      let (pools, relay_proxy, accounts) = {
         let locked = self.inner.lock().await;
         (
           locked.store.proxy_pools.clone(),
-          locked.store.settings.relay_proxy.enable_ipv6,
+          locked.store.settings.relay_proxy.clone(),
+          locked.store.accounts.clone(),
         )
       };
-      let result = crate::singbox_sidecar::sync_runtime(&pools, enable_ipv6).await;
+      let result =
+        crate::singbox_sidecar::sync_runtime(&pools, &relay_proxy, &accounts).await;
       let locked = self.inner.lock().await;
       for pool in &locked.store.proxy_pools {
         Self::sync_bound_pool_routes(&locked.store, &pool.id);
@@ -9028,7 +9065,7 @@ impl SessionManager {
       return Err("启用前置线路中转时，请选择代理池节点或填写有效代理地址".to_string());
     }
 
-    let snap = {
+    let (snap, prev_relay) = {
       let mut locked = self.inner.lock().await;
       if let Some(ref pid) = clean_pool_id {
         if !locked.store.proxy_pools.iter().any(|p| &p.id == pid) {
@@ -9057,6 +9094,7 @@ impl SessionManager {
         locked.store.settings.relay_proxy = prev;
         return Err(err);
       }
+      let prev_relay = prev;
       self.mark_store_dirty();
       #[cfg(desktop)]
       {
@@ -9082,10 +9120,24 @@ impl SessionManager {
       } else {
         "已关闭全局前置线路中转代理".to_string()
       });
-      Self::snapshot_from_locked(&locked)
+      (Self::snapshot_from_locked(&locked), prev_relay)
     };
 
-    self.sync_singbox_runtime(app).await?;
+    if let Err(err) = self.sync_singbox_runtime(app).await {
+      // Do not leave a saved "relay enabled" config behind when the engine
+      // could not start it; restore and re-sync the previous config so the
+      // visible state matches the traffic path.
+      let rollback_snap = {
+        let mut locked = self.inner.lock().await;
+        locked.store.settings.relay_proxy = prev_relay;
+        let _ = save_store_atomic(&locked.store_path, &locked.store);
+        locked.notice = Some(err.clone());
+        Self::snapshot_from_locked(&locked)
+      };
+      let _ = self.sync_singbox_runtime(app).await;
+      self.emit_snapshot(app, &rollback_snap);
+      return Err(err);
+    }
     self.emit_snapshot(app, &snap);
     Ok(snap)
   }
@@ -34775,8 +34827,15 @@ impl SessionManager {
             let base_key = base_account_key(member_key);
             let proxy_url = {
               let locked = self.inner.lock().await;
-              Self::find_group_member_account_locked(&locked, member_key)
-                .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+              match Self::find_group_member_account_locked(&locked, member_key)
+                .map(|acc| Self::resolve_account_effective_proxy(&locked.store, acc))
+              {
+                Some(Ok(proxy)) => proxy,
+                // Anti-leak: a configured-but-unavailable relay/pool must
+                // block media downloads instead of silently going direct.
+                Some(Err(_)) => Url::parse("http://127.0.0.1:9").ok(),
+                None => None,
+              }
             };
             let cookie_header = self
               .read_protocol_cookie_header_for_key(app, &base_key)

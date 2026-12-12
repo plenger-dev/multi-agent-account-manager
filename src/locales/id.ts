@@ -1000,6 +1000,7 @@ export const indonesian = {
   "经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）": "Lewat proxy perantara global (rantai 2 lompatan: Perantara -> IP Akhir)",
   "当前已启用前置线路；开启后本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。": "Perantara global aktif. Lalu lintas berantai Perantara -> IP Akhir di dalam sing-box tanpa perlu Clash/Shadowrocket.",
   "尚未在「代理池」中启用全局前置线路；请先在右上角「代理池」设置并开启前置中转。": "Perantara global belum aktif. Atur dan aktifkan dulu di jendela Kumpulan Proxy.",
+  "安卓：代理池节点自动经前置线路中转；无代理账号走前置线路；独立落地代理需在账号里开启经前置线路。线路不可用时拦截直连。": "Android: node kumpulan proxy otomatis lewat perantara; akun tanpa proxy memakai perantara; proxy mandiri harus mengaktifkan opsi lewat perantara di akun. Jika perantara gagal, koneksi langsung diblokir.",
   "全局前置线路已保存": "Proxy perantara global tersimpan",
   "角色": "Peran",
   "未拉取 Agent，点右侧同步或直接发送自动创建": "Belum ada Agen tersinkron. Ketuk Sinkronkan atau kirim pesan untuk memulai.",

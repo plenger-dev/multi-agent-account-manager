@@ -7028,7 +7028,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
                   ${
-                    !isMobilePlatform(state.platform)
+                    state.platform !== "ios"
                       ? `
                         <label class="modal-check-row">
                           <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
@@ -8010,7 +8010,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card proxy-pool-modal">
           <div class="modal-title">${tHtml("路由器代理池（多对多绑定）")}</div>
           ${
-            isDesktop
+            isDesktop || platform === "android"
               ? `
                 <div class="relay-proxy-card">
                   <div class="relay-proxy-head">
@@ -8057,14 +8057,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         `
                     }
                   </div>
-                  <label class="pool-bypass-tun-row" style="margin-top:0">
+                  ${
+                    isDesktop
+                      ? `<label class="pool-bypass-tun-row" style="margin-top:0">
                     <input id="relay-bypass-tun-checkbox" type="checkbox" ${ppModal.relayBypassTunDraft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
                     <span>${tHtml("绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）")}</span>
-                  </label>
+                  </label>`
+                      : ""
+                  }
                   <label class="pool-bypass-tun-row" style="margin-top:0">
                     <input id="relay-enable-ipv6-checkbox" type="checkbox" ${ppModal.relayEnableIpv6Draft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
                     <span>${tHtml("开启 IPv6 双栈支持（允许节点与 DNS 解析 IPv6）")}</span>
                   </label>
+                  ${platform === "android" ? `<div class="modal-hint">${tHtml("安卓：代理池节点自动经前置线路中转；无代理账号走前置线路；独立落地代理需在账号里开启经前置线路。线路不可用时拦截直连。")}</div>` : ""}
                   ${ppModal.relayError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.relayError))}</div>` : ""}
                   ${ppModal.relaySavedMsg ? `<div class="relay-proxy-status">${escapeHtml(tBackend(ppModal.relaySavedMsg))}</div>` : ""}
                 </div>

@@ -1216,6 +1216,8 @@ pub struct RelayOutboundSpec {
   pub outbound: Value,
   pub bypass_tun: bool,
   pub label: String,
+  pub source_pool_id: Option<String>,
+  pub source_node_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1302,6 +1304,8 @@ pub fn resolve_relay_outbound(
           outbound: node.outbound.clone(),
           bypass_tun: bypass,
           label: format!("{} / {}", pool.name, node.name),
+          source_pool_id: Some(pool.id.clone()),
+          source_node_id: Some(node.id.clone()),
         });
       }
       if let Some(manual_raw) = pref_id.strip_prefix("manual:") {
@@ -1310,6 +1314,8 @@ pub fn resolve_relay_outbound(
             outbound: ob,
             bypass_tun: bypass,
             label: format!("{} / {}", pool.name, manual_raw),
+            source_pool_id: Some(pool.id.clone()),
+            source_node_id: Some(format!("manual:{manual_raw}")),
           });
         }
       }
@@ -1320,6 +1326,8 @@ pub fn resolve_relay_outbound(
         outbound: node.outbound.clone(),
         bypass_tun: bypass,
         label: format!("{} / {}", pool.name, node.name),
+        source_pool_id: Some(pool.id.clone()),
+        source_node_id: Some(node.id.clone()),
       });
     }
     if let Some(first_proxy) = pool.proxies.first() {
@@ -1328,6 +1336,8 @@ pub fn resolve_relay_outbound(
           outbound: ob,
           bypass_tun: bypass,
           label: format!("{} / {}", pool.name, first_proxy),
+          source_pool_id: Some(pool.id.clone()),
+          source_node_id: Some(format!("manual:{first_proxy}")),
         });
       }
     }
@@ -1344,7 +1354,37 @@ pub fn resolve_relay_outbound(
     outbound: ob,
     bypass_tun: relay.bypass_tun,
     label: manual.to_string(),
+    source_pool_id: None,
+    source_node_id: None,
   })
+}
+
+pub fn collect_chained_account_specs(
+  accounts: &[crate::storage::AccountRecord],
+) -> Vec<ChainedAccountSpec> {
+  accounts
+    .iter()
+    .filter(|a| a.proxy_pool_id.is_none() && a.proxy_via_relay)
+    .filter_map(|a| {
+      let raw = a.proxy_url.as_deref()?.trim();
+      if raw.is_empty() {
+        return None;
+      }
+      let resolved = crate::platform::resolve_proxy_url_template(
+        raw,
+        a.provider_id.as_str(),
+        &a.uuid,
+        Some(&a.alias),
+      );
+      if build_manual_proxy_outbound(&resolved, "check", Some("out_relay"), None).is_err() {
+        return None;
+      }
+      Some(ChainedAccountSpec {
+        account_uuid: a.uuid.clone(),
+        landing_url: resolved,
+      })
+    })
+    .collect()
 }
 
 #[cfg(any(desktop, test))]
@@ -1353,7 +1393,11 @@ pub fn build_singbox_config(
   entries: &[(u16, &SubscriptionNode, bool)],
   bypass_iface: Option<&str>,
 ) -> Value {
-  build_singbox_config_full(entries, None, None, &[], bypass_iface, false)
+  let entries: Vec<_> = entries
+    .iter()
+    .map(|(port, node, bypass_tun)| (*port, *node, *bypass_tun, false))
+    .collect();
+  build_singbox_config_full(&entries, None, None, &[], bypass_iface, false)
 }
 
 #[cfg(any(desktop, mobile, test))]
@@ -1364,7 +1408,7 @@ fn apply_outbound_domain_strategy(ob: &mut serde_json::Map<String, Value>, strat
 
 #[cfg(any(desktop, mobile, test))]
 pub fn build_singbox_config_full(
-  entries: &[(u16, &SubscriptionNode, bool)],
+  entries: &[(u16, &SubscriptionNode, bool, bool)],
   relay: Option<&RelayOutboundSpec>,
   relay_port: Option<u16>,
   chained: &[(u16, &ChainedAccountSpec)],
@@ -1378,7 +1422,7 @@ pub fn build_singbox_config_full(
   let mut rules = Vec::with_capacity(entries.len() + chained.len() + 1);
   let mut any_bypass = false;
 
-  for (idx, (port, node, bypass_tun)) in entries.iter().enumerate() {
+  for (idx, (port, node, bypass_tun, via_relay)) in entries.iter().enumerate() {
     let in_tag = format!("in_{idx}");
     let out_tag = format!("out_{idx}");
     inbounds.push(json!({
@@ -1393,7 +1437,13 @@ pub fn build_singbox_config_full(
     };
     ob.insert("tag".to_string(), json!(out_tag));
     apply_outbound_domain_strategy(&mut ob, domain_strategy);
-    if *bypass_tun {
+    if *via_relay && relay.is_some() {
+      // The selected relay node itself is passed with via_relay=false by the
+      // caller, so this never creates a relay -> same relay double hop.
+      ob.insert("detour".to_string(), json!("out_relay"));
+      ob.remove("bind_interface");
+      ob.remove("routing_mark");
+    } else if *bypass_tun {
       if let Some(iface) = bypass_iface {
         ob.insert("bind_interface".to_string(), json!(iface));
         any_bypass = true;
@@ -1867,29 +1917,7 @@ mod desktop_runtime {
 
     let relay_spec = resolve_relay_outbound(relay, pools);
     let chained_specs: Vec<ChainedAccountSpec> = if relay_spec.is_some() {
-      accounts
-        .iter()
-        .filter(|a| a.proxy_pool_id.is_none() && a.proxy_via_relay)
-        .filter_map(|a| {
-          let raw = a.proxy_url.as_deref()?.trim();
-          if raw.is_empty() {
-            return None;
-          }
-          let resolved = crate::platform::resolve_proxy_url_template(
-            raw,
-            a.provider_id.as_str(),
-            &a.uuid,
-            Some(&a.alias),
-          );
-          if build_manual_proxy_outbound(&resolved, "check", Some("out_relay"), None).is_err() {
-            return None;
-          }
-          Some(ChainedAccountSpec {
-            account_uuid: a.uuid.clone(),
-            landing_url: resolved,
-          })
-        })
-        .collect()
+      collect_chained_account_specs(accounts)
     } else {
       Vec::new()
     };
@@ -1969,10 +1997,10 @@ mod desktop_runtime {
     };
     let chain_ports = &ports[cursor..];
 
-    let cfg_entries: Vec<(u16, &SubscriptionNode, bool)> = pool_ports
+    let cfg_entries: Vec<(u16, &SubscriptionNode, bool, bool)> = pool_ports
       .iter()
       .zip(flat_items.iter())
-      .map(|(p, (_, n, bypass))| (*p, *n, *bypass))
+      .map(|(p, (_, n, bypass))| (*p, *n, *bypass, false))
       .collect();
     let chained_entries: Vec<(u16, &ChainedAccountSpec)> = chain_ports
       .iter()
@@ -2279,22 +2307,23 @@ mod mobile_runtime;
 
 #[cfg(mobile)]
 pub use mobile_runtime::{
-  get_pool_local_nodes, get_pool_local_proxies, shutdown_all, sync_runtime,
-  test_subscription_nodes_temp, validate_subscription_nodes,
+  get_chained_account_proxy, get_pool_local_nodes, get_pool_local_proxies, get_relay_local_proxy,
+  probe_chained_proxy_temp, shutdown_all, sync_runtime, test_subscription_nodes_temp,
+  validate_subscription_nodes,
 };
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, mobile)))]
 pub fn get_chained_account_proxy(_account_uuid: &str) -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, mobile)))]
 #[allow(dead_code)]
 pub fn get_relay_local_proxy() -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, mobile)))]
 pub async fn probe_chained_proxy_temp(
   _app: &tauri::AppHandle,
   _relay_spec: &RelayOutboundSpec,
@@ -2600,19 +2629,21 @@ default            192.168.1.1        UGScIg                en0
       landing_url: "socks5://user1:pass1@1.2.3.4:1080".to_string(),
     };
     let cfg = build_singbox_config_full(
-      &[],
+      &[(28099, &nodes[0], false, true)],
       Some(&relay_spec),
       Some(28100),
       &[(28101, &chain)],
       Some("en0"),
       false,
     );
-    assert_eq!(cfg["outbounds"][0]["tag"], json!("out_relay"));
-    assert_eq!(cfg["outbounds"][0]["bind_interface"], json!("en0"));
-    assert_eq!(cfg["outbounds"][1]["tag"], json!("out_chain_0"));
-    assert_eq!(cfg["outbounds"][1]["detour"], json!("out_relay"));
-    assert!(cfg["outbounds"][1].get("bind_interface").is_none());
-    assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 2);
+    assert_eq!(cfg["outbounds"][0]["tag"], json!("out_0"));
+    assert_eq!(cfg["outbounds"][0]["detour"], json!("out_relay"));
+    assert_eq!(cfg["outbounds"][1]["tag"], json!("out_relay"));
+    assert_eq!(cfg["outbounds"][1]["bind_interface"], json!("en0"));
+    assert_eq!(cfg["outbounds"][2]["tag"], json!("out_chain_0"));
+    assert_eq!(cfg["outbounds"][2]["detour"], json!("out_relay"));
+    assert!(cfg["outbounds"][2].get("bind_interface").is_none());
+    assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 3);
 
     if let Ok(bin) = desktop_runtime::resolve_singbox_binary() {
       let tmp = std::env::temp_dir().join(format!("singbox-chain-{}.json", uuid::Uuid::new_v4()));
