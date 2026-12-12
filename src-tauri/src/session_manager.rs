@@ -5442,13 +5442,13 @@ struct InnerState {
   prewarm_failed: HashSet<AccountKey>,
   #[cfg(desktop)]
   cookie_checked_at: HashMap<AccountKey, u64>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   in_flight_group_members: HashMap<AccountKey, usize>,
   in_flight_protocol_muse: HashMap<AccountKey, usize>,
   recent_muse_activity_ms: HashMap<AccountKey, u64>,
   group_context_synced: HashMap<(String, AccountKey), (u64, u64)>,
   group_member_last_seen_msg: HashMap<(String, AccountKey), String>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   group_member_locks: HashMap<AccountKey, Arc<tokio::sync::Mutex<()>>>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   group_channel_last_account: HashMap<(String, ProviderId), AccountKey>,
@@ -6104,13 +6104,13 @@ impl SessionManager {
         prewarm_failed: HashSet::new(),
         #[cfg(desktop)]
         cookie_checked_at: HashMap::new(),
-        #[cfg(desktop)]
+        #[cfg(any(desktop, target_os = "android"))]
         in_flight_group_members: HashMap::new(),
         in_flight_protocol_muse: HashMap::new(),
         recent_muse_activity_ms: HashMap::new(),
         group_context_synced: HashMap::new(),
         group_member_last_seen_msg: HashMap::new(),
-        #[cfg(desktop)]
+        #[cfg(any(desktop, target_os = "android"))]
         group_member_locks: HashMap::new(),
         group_channel_last_account: HashMap::new(),
         account_last_assigned_ms: HashMap::new(),
@@ -33498,7 +33498,7 @@ impl SessionManager {
           .accounts
           .iter()
           .find(|a| a.provider_id == base_key.provider_id && a.uuid == base_key.uuid)
-          .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok()),
+          .map(|acc| Self::resolve_account_effective_proxy(&locked.store, acc)),
       )
     };
     let (
