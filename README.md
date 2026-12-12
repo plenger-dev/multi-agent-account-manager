@@ -1,4 +1,6 @@
-# 叠号（Multi-Agent Account Manager）
+# Muse Manager
+
+> Fork dari [叠号（Multi-Agent Account Manager）](https://github.com/ldjx7/multi-agent-account-manager) karya ldjx7, berlisensi Apache-2.0. Nama aplikasi hasil fork ini adalah **Muse Manager**; dokumentasi di bawah ini adalah dokumentasi asli proyek upstream.
 
 **简体中文** | [English](README.en.md)
 
@@ -13,7 +15,7 @@
 
 > 问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法｜QQ 群号 **`1134249277`** · 微信扫码入群 · [Telegram 交流群](https://t.me/+MvesIGdQFGxiODk9)
 
-基于 Tauri 2 构建的跨平台（macOS / Windows / Android / iOS）AI 助手多账号隔离与快速切换工具，安装后应用名称为 **叠号**。
+基于 Tauri 2 构建的跨平台（macOS / Windows / Android / iOS）AI 助手多账号隔离与快速切换工具，安装后应用名称为 **Muse Manager**（fork ini）。
 
 ## 支持服务与核心特性
 

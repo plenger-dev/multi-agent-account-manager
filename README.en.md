@@ -1,4 +1,6 @@
-# Multi-Agent Account Manager (Diehao)
+# Muse Manager
+
+> A fork of [Multi-Agent Account Manager (Diehao)](https://github.com/ldjx7/multi-agent-account-manager) by ldjx7, licensed under Apache-2.0. This fork is named **Muse Manager**; the documentation below is the original upstream documentation.
 
 [简体中文](README.md) | **English**
 
