@@ -4013,6 +4013,29 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
     }
   }
 
+  // Second chance for country: ipwho.is (free, no key) through the same
+  // proxy, so the lookup itself never leaks the direct IP. Failure here
+  // must not fail the whole probe; ipify below still returns the IP.
+  if let Ok(resp) = client.get("https://ipwho.is/").send().await {
+    if resp.status().is_success() {
+      if let Ok(val) = resp.json::<serde_json::Value>().await {
+        if val.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+          if let Some(ip) = val.get("ip").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()) {
+            let country = val.get("country_code").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+            let city = val.get("city").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+            let loc = match (country.is_empty(), city.is_empty()) {
+              (false, false) => Some(format!("{country} · {city}")),
+              (false, true) => Some(country.to_string()),
+              (true, false) => Some(city.to_string()),
+              (true, true) => None,
+            };
+            return Some((ip.to_string(), loc));
+          }
+        }
+      }
+    }
+  }
+
   let mut fallback_builder = new_reqwest_client_builder()
     .user_agent("curl/8.7.1")
     .connect_timeout(std::time::Duration::from_secs(3))

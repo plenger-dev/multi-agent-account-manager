@@ -150,6 +150,83 @@ function proxyHealthKey(providerId: ProviderId, uuid: string): string {
   return `${providerId}:${uuid}`;
 }
 
+// Parsed manual-node lines of a proxy-pool draft, keeping the raw line index
+// so a row's delete button removes exactly that textarea line.
+function manualNodeEntries(draft: string): Array<{ lineIndex: number; text: string }> {
+  return draft
+    .split(/\r?\n/)
+    .map((raw, lineIndex) => ({ lineIndex, text: raw.trim() }))
+    .filter((e) => e.text && !e.text.startsWith("#"));
+}
+
+function renderManualNodeListHtml(draft: string, disabled: boolean): string {
+  const entries = manualNodeEntries(draft);
+  if (entries.length === 0) return "";
+  return `
+    <div class="pool-node-list-head">
+      <span class="modal-hint">${tHtml("手动节点（{0}）", entries.length)}</span>
+      <button id="pool-manual-delete-all-btn" class="mini-link-btn danger" type="button" ${disabled ? "disabled" : ""}>${tHtml("删除全部手动节点")}</button>
+    </div>
+    <div class="pool-node-list">
+      ${entries
+        .map(
+          (e) => `
+        <div class="pool-node-row">
+          <span class="pool-node-text" title="${escapeHtml(e.text)}">${escapeHtml(e.text)}</span>
+          <button class="mini-link-btn danger pool-node-delete-btn" data-delete-manual-line="${e.lineIndex}" type="button" ${disabled ? "disabled" : ""}>${tHtml("删除")}</button>
+        </div>`
+        )
+        .join("")}
+    </div>`;
+}
+
+// Exit location from backend looks like "SG · Singapore" or "Singapore".
+// Translate the 2-letter country code to the display language's name.
+function formatExitLocation(loc?: string): string {
+  const raw = (loc ?? "").trim();
+  if (!raw) return "—";
+  const parts = raw.split("·").map((x) => x.trim()).filter(Boolean);
+  const code = parts.find((x) => /^[A-Za-z]{2}$/.test(x));
+  const city = parts.filter((x) => x !== code).join(" · ");
+  let country = "";
+  if (code) {
+    try {
+      const lang = getLanguage() === "id" ? "id" : getLanguage() === "zh-CN" ? "zh-CN" : "en";
+      country = new Intl.DisplayNames([lang], { type: "region" }).of(code.toUpperCase()) ?? "";
+    } catch {
+      country = "";
+    }
+  }
+  if (!country) country = city || raw;
+  return city && city !== country ? `${country} · ${city}` : country;
+}
+
+// Structured result card for "Tes dan cek IP": exit IP, country/city, ping
+// and route. Falls back to the plain message box when the exit-IP probe
+// returned nothing, so a failed probe never shows an empty card.
+function renderProxyTestResult(testRes: ProxyTestResult): string {
+  const exitIp = (testRes.exitIp ?? "").trim();
+  if (!exitIp) {
+    return `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(tBackend(testRes.message))}</div>`;
+  }
+  const host = (testRes.targetHost ?? "").trim();
+  const pingLabel =
+    host === "muse.ai" || host.endsWith(".muse.ai") ? tHtml("Ping 到 Muse") : tHtml("Ping 延迟");
+  const pingValue =
+    testRes.latencyMs > 0 ? `${testRes.latencyMs} ms${host ? ` · ${escapeHtml(host)}` : ""}` : "—";
+  const row = (label: string, value: string) =>
+    `<div class="proxy-test-row"><span class="proxy-test-label">${label}</span><span class="proxy-test-value">${value}</span></div>`;
+  return `
+    <div id="proxy-test-result" class="proxy-test-box proxy-test-card ${testRes.ok ? "ok" : "err"}">
+      ${row(tHtml("出口 IP"), escapeHtml(exitIp))}
+      ${row(tHtml("国家 / 城市"), escapeHtml(formatExitLocation(testRes.exitLocation)))}
+      ${row(pingLabel, pingValue)}
+      ${testRes.routeLabel ? row(tHtml("线路"), escapeHtml(tBackend(testRes.routeLabel))) : ""}
+      ${row(tHtml("连接方式"), testRes.usedProxy ? tHtml("经代理") : tHtml("手机网络直连"))}
+      ${testRes.message ? `<div class="proxy-test-detail">${escapeHtml(tBackend(testRes.message))}</div>` : ""}
+    </div>`;
+}
+
 function resolvePoolNodeDisplayName(pool: ProxyPool, nodeId: string | null | undefined): string | null {
   const clean = (nodeId ?? "").trim();
   if (!clean) return null;
@@ -7190,10 +7267,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   }
                 `
             }
-            ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
-            <details class="mm-advanced">
-              <summary>${tHtml("高级设置")}</summary>
-              <div class="modal-hint">${
+            ${testRes ? renderProxyTestResult(testRes) : ""}
+            <div class="modal-hint">${
               selectedPool
                 ? tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")
                 : tHtml(
@@ -7203,7 +7278,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     "<code>{short_uuid}</code>"
                   )
             }</div>
-            </details>
             ` : ""}
             `;
             })()}
@@ -8123,7 +8197,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       if (!result) return "";
       if (result.ok) {
         const cls = result.latencyMs < 300 ? "fast" : result.latencyMs <= 1000 ? "medium" : "slow";
-        return `<span class="pool-sub-latency ${cls}" title="${escapeHtml(result.message || `${result.latencyMs}ms`)}">${result.latencyMs}ms</span>`;
+        return `<span class="pool-sub-latency ${cls}" title="${escapeHtml(tBackend(result.message || `${result.latencyMs}ms`))}">${result.latencyMs}ms</span>`;
       }
       const shortErr = /403|451|受限|封锁|拦截/.test(result.message)
         ? t("受限")
@@ -8278,6 +8352,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               <button id="pool-sub-select-matched-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅选匹配")}</button>
                               <button id="pool-sub-select-all-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("全选")}</button>
                               <button id="pool-sub-clear-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("清空")}</button>
+                              <button id="pool-sub-delete-all-btn" class="mini-link-btn danger" type="button" ${busyPool ? "disabled" : ""}>${tHtml("删除全部订阅节点")}</button>
                               ${hasSubLatencies ? `<button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
                             </div>
                             <div class="pool-sub-list">
@@ -8292,25 +8367,28 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                         <span class="pool-proto-tag">${escapeHtml(n.protocol.toUpperCase())}</span>
                                         <span class="pool-sub-name" title="${escapeHtml(`${n.server}:${n.port}`)}">${escapeHtml(n.name)}</span>
                                         ${renderSubLatency(n)}
+                                        <button class="mini-link-btn danger pool-node-delete-btn" data-delete-sub-node="${escapeHtml(n.id)}" type="button" ${busyPool ? "disabled" : ""}>${tHtml("删除")}</button>
                                       </label>
                                     `
                                       )
                                       .join("")
                               }
                             </div>
+                            <div class="modal-hint">${tHtml("订阅节点删除后，重新拉取订阅时会再次出现。")}</div>
                           `
                           : `<div class="modal-hint">${tHtml("支持 vmess / vless / ss / trojan / hysteria2 / tuic。仅监听本机随机端口供绑定账号使用，不改系统代理。")}</div>`
                       }
                     `
                     : `
                       <textarea id="pool-proxies-input" class="modal-input pool-textarea" rows="4" placeholder="http://{account}:TOKEN@127.0.0.1:2260&#10;https://user:pass@proxy.example.com:8443&#10;http://127.0.0.1:17891-17895&#10;socks5://user:pass@1.2.3.4:1080" spellcheck="false" ${saving ? "disabled" : ""}>${escapeHtml(ppModal.proxiesDraft)}</textarea>
+                      <div id="pool-manual-node-list">${renderManualNodeListHtml(ppModal.proxiesDraft, saving)}</div>
                       ${
                         ppModal.testResults && ppModal.testResults.length > 0
                           ? `<div class="pool-test-list">
                               ${ppModal.testResults
                                 .map(
                                   (r) =>
-                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(r.message)}</span></div>`
+                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(tBackend(r.message))}</span></div>`
                                 )
                                 .join("")}
                             </div>`
@@ -9041,11 +9119,11 @@ function renderAccountRowHtml(
     } else if (health.ok) {
       const msText = typeof health.latencyMs === "number" ? `${health.latencyMs}ms` : t("已连通");
       const label = boundPool
-        ? `${health.message}`
+        ? `${tBackend(health.message)}`
         : t("代理正常 · {0} ({1})", msText, acc.proxyUrl);
       proxyBadgeHtml = `<span class="proxy-status-icon is-ok" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
     } else {
-      const label = boundPool ? health.message : t("代理异常 · {0} ({1})", health.message, acc.proxyUrl);
+      const label = boundPool ? tBackend(health.message) : t("代理异常 · {0} ({1})", tBackend(health.message), acc.proxyUrl);
       proxyBadgeHtml = `<span class="proxy-status-icon is-err" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
     }
   }
@@ -16726,6 +16804,28 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.subNodes = modal.subNodes.map((n) => ({ ...n, enabled: false }));
       render();
     });
+    document.querySelectorAll<HTMLButtonElement>("[data-delete-sub-node]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        // The row is a <label>; keep the click from toggling its checkbox.
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (modal.kind !== "proxy-pool" || modal.saving || modal.testing || modal.subFetching) return;
+        const nid = btn.dataset.deleteSubNode;
+        modal.subNodes = modal.subNodes.filter((n) => n.id !== nid);
+        if (modal.subTestMap && nid) {
+          const nextMap = { ...modal.subTestMap };
+          delete nextMap[nid];
+          modal.subTestMap = nextMap;
+        }
+        render();
+      });
+    });
+    document.querySelector("#pool-sub-delete-all-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || modal.saving || modal.testing || modal.subFetching) return;
+      modal.subNodes = [];
+      modal.subTestMap = undefined;
+      render();
+    });
     document.querySelector("#pool-sub-keep-ok-btn")?.addEventListener("click", () => {
       if (modal.kind !== "proxy-pool") return;
       const map = modal.subTestMap ?? {};
@@ -16764,17 +16864,44 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         modal.nameDraft = (e.currentTarget as HTMLInputElement).value;
       }
     });
+    const bindManualNodeDeleteButtons = () => {
+      document.querySelectorAll<HTMLButtonElement>("[data-delete-manual-line]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (modal.kind !== "proxy-pool" || modal.saving) return;
+          const lineIndex = Number(btn.dataset.deleteManualLine);
+          const lines = modal.proxiesDraft.split(/\r?\n/);
+          if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= lines.length) return;
+          lines.splice(lineIndex, 1);
+          modal.proxiesDraft = lines.join("\n");
+          modal.testResults = undefined;
+          render();
+        });
+      });
+      document.querySelector("#pool-manual-delete-all-btn")?.addEventListener("click", () => {
+        if (modal.kind !== "proxy-pool" || modal.saving) return;
+        // Drop every node line; keep comment lines the user wrote as notes.
+        modal.proxiesDraft = modal.proxiesDraft
+          .split(/\r?\n/)
+          .filter((line) => line.trim().startsWith("#"))
+          .join("\n");
+        modal.testResults = undefined;
+        render();
+      });
+    };
+    bindManualNodeDeleteButtons();
     document.querySelector<HTMLTextAreaElement>("#pool-proxies-input")?.addEventListener("input", (e) => {
       if (modal.kind === "proxy-pool") {
         modal.proxiesDraft = (e.currentTarget as HTMLTextAreaElement).value;
         modal.testResults = undefined;
         const cntEl = document.querySelector("#pool-manual-count");
         if (cntEl) {
-          const cnt = modal.proxiesDraft
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter((s) => s && !s.startsWith("#")).length;
-          cntEl.textContent = `(${cnt})`;
+          cntEl.textContent = `(${manualNodeEntries(modal.proxiesDraft).length})`;
+        }
+        // Refresh the delete list in place so typing keeps focus and caret.
+        const listEl = document.querySelector("#pool-manual-node-list");
+        if (listEl) {
+          listEl.innerHTML = renderManualNodeListHtml(modal.proxiesDraft, Boolean(modal.saving));
+          bindManualNodeDeleteButtons();
         }
       }
     });

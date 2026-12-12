@@ -8666,7 +8666,12 @@ impl SessionManager {
       .any(|l| !l.trim().is_empty() && !l.trim().starts_with('#'));
     let sub_nodes = subscription_nodes.unwrap_or_default();
     let has_active_sub = sub_nodes.iter().any(|n| n.enabled);
-    if !has_nonempty_manual && !has_active_sub {
+    // Editing an existing pool may empty it completely (delete-all nodes):
+    // bound accounts are unbound below instead of rejecting the save.
+    // Creating a brand-new empty pool is still rejected.
+    let pool_emptied = !has_nonempty_manual && !has_active_sub;
+    let editing_existing = pool_id.map(str::trim).is_some_and(|id| !id.is_empty());
+    if pool_emptied && !editing_existing {
       return Err("请至少输入一条有效代理地址，或拉取并勾选至少 1 个订阅节点".to_string());
     }
     let proxies = if has_nonempty_manual {
@@ -8745,6 +8750,22 @@ impl SessionManager {
         locked.store.proxy_pools.push(pool);
       }
 
+      if pool_emptied
+        && locked.store.settings.relay_proxy.pool_id.as_deref() == Some(resolved_id.as_str())
+      {
+        locked.store.settings.relay_proxy.pool_id = None;
+        locked.store.settings.relay_proxy.node_id = None;
+        if locked
+          .store
+          .settings
+          .relay_proxy
+          .manual_url
+          .as_deref()
+          .is_none_or(|v| v.trim().is_empty())
+        {
+          locked.store.settings.relay_proxy.enabled = false;
+        }
+      }
       let mut affected_keys = Vec::new();
       let mut prev_account_bindings = Vec::new();
       let pool_snapshot = locked
@@ -8766,7 +8787,7 @@ impl SessionManager {
       };
       for acc in &mut locked.store.accounts {
         let key_tuple = (acc.provider_id.clone(), acc.uuid.clone());
-        let should_bind = target_set.contains(&key_tuple);
+        let should_bind = !pool_emptied && target_set.contains(&key_tuple);
         let was_bound = acc.proxy_pool_id.as_deref() == Some(resolved_id.as_str());
         let orig_binding = (
           acc.provider_id.clone(),
