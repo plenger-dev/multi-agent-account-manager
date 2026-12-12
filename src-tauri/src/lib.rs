@@ -1456,6 +1456,19 @@ async fn set_auto_account_switch(
 }
 
 #[tauri::command]
+async fn set_group_webview_fallback(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以切换群聊 WebView 回退设置".to_string());
+  }
+  mgr.set_group_webview_fallback(&app, enabled).await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn resolve_ai_note_action(
   app: AppHandle,
@@ -3153,6 +3166,7 @@ pub fn run() {
       export_note_markdown,
       set_ai_note_access,
       set_auto_account_switch,
+      set_group_webview_fallback,
       resolve_ai_note_action,
       undo_ai_note_action,
       add_custom_provider,

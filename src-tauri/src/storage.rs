@@ -594,6 +594,8 @@ pub struct AppSettings {
   pub ai_note_access_enabled: bool,
   #[serde(default = "default_true")]
   pub auto_account_switch_enabled: bool,
+  #[serde(default = "default_true")]
+  pub group_webview_fallback_enabled: bool,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
@@ -636,6 +638,7 @@ impl Default for AppSettings {
       notify_only_when_background: false,
       ai_note_access_enabled: true,
       auto_account_switch_enabled: true,
+      group_webview_fallback_enabled: true,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
@@ -1859,6 +1862,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_bool())
     {
       settings.auto_account_switch_enabled = auto_switch;
+    }
+    if let Some(webview_fallback) = settings_obj
+      .get("groupWebviewFallbackEnabled")
+      .or_else(|| settings_obj.get("group_webview_fallback_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.group_webview_fallback_enabled = webview_fallback;
     }
     if let Some(relay_val) = settings_obj
       .get("relayProxy")

@@ -283,6 +283,10 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             val args = invoke.parseArgs(OpenSessionArgs::class.java)
             activity.runOnUiThread {
                 try {
+                    if (GroupWebViewFallback.isBusy()) {
+                        invoke.reject(AccountSessionLanguage.text("群聊 WebView 回退正在运行，请稍后再打开账号页面", "Group WebView fallback is running; open the account page again shortly"))
+                        return@runOnUiThread
+                    }
                     if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                         invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
                         return@runOnUiThread
@@ -342,6 +346,17 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun runGroupWebViewFallback(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(GroupWebViewFallbackArgs::class.java)
+            GroupWebViewFallback.enqueue(activity, args, invoke)
+        } catch (t: Throwable) {
+            val detail = t.message ?: t.javaClass.simpleName
+            invoke.reject(AccountSessionLanguage.text("启动 WebView 回退失败: $detail", "Failed to start WebView fallback: $detail"))
+        }
+    }
+
+    @Command
     fun updateAccountTitle(invoke: Invoke) {
         val args = invoke.parseArgs(UpdateTitleArgs::class.java)
         activity.runOnUiThread {
@@ -368,6 +383,10 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                     invoke.resolve(JSObject())
+                    return@runOnUiThread
+                }
+                if (GroupWebViewFallback.isBusy()) {
+                    invoke.reject(AccountSessionLanguage.text("群聊 WebView 回退正在运行，请稍后重试", "Group WebView fallback is running; retry shortly"))
                     return@runOnUiThread
                 }
                 if (AccountSessionCoordinator.isUuidActive(args.uuid)) {

@@ -36,6 +36,51 @@ pub struct OpenMobileAccountPayload {
   pub proxy_group: String,
 }
 
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupWebViewFallbackPayload {
+  pub provider_id: String,
+  pub provider_name: String,
+  pub uuid: String,
+  pub alias: String,
+  pub entry_url: String,
+  pub target_url: String,
+  pub allowed_hosts: Vec<String>,
+  pub proxy_url: Option<String>,
+  pub timezone_init_script: Option<String>,
+  pub init_script: String,
+  pub pre_send_scripts: Vec<String>,
+  pub pre_send_check_scripts: Vec<String>,
+  pub new_chat_script: Option<String>,
+  pub new_chat_url: Option<String>,
+  pub thread_url_patterns: Vec<String>,
+  pub has_thread_binding: bool,
+  pub send_script: String,
+  pub poll_script: String,
+  pub keep_alive_max_views: u8,
+  pub keep_alive_idle_reclaim_mins: u16,
+  pub isolate_same_proxy_keep_alive: bool,
+  pub proxy_group: String,
+  pub timeout_ms: u64,
+  pub queue_timeout_ms: u64,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupWebViewFallbackResponse {
+  pub status: String,
+  #[serde(default)]
+  pub text: String,
+  #[serde(default)]
+  pub error: Option<String>,
+  #[serde(default)]
+  pub poll_json: Option<String>,
+  #[serde(default)]
+  pub current_url: Option<String>,
+}
+
 #[cfg(mobile)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +246,19 @@ pub async fn open_account_session(
     .run_mobile_plugin_async::<serde_json::Value>("openAccountSession", payload)
     .await
     .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn run_group_webview_fallback(
+  app: &AppHandle,
+  payload: GroupWebViewFallbackPayload,
+) -> Result<GroupWebViewFallbackResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async("runGroupWebViewFallback", payload)
+    .await
     .map_err(|e| e.to_string())
 }
 

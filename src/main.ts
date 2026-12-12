@@ -6643,6 +6643,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </label>
       <div class="modal-hint">${tHtml("开启后，发送消息时若当前账号额度耗尽或登录失效，将自动切换到同平台余量最多的可用账号继续发送，并弹出提示。关闭后需手动切换。")}</div>
       ${state.platform === "android" ? `
+      <label class="setting-row" for="modal-group-webview-fallback-checkbox">
+        <span class="setting-label">${tHtml("群聊协议失败时自动回退 WebView")}</span>
+        <input id="modal-group-webview-fallback-checkbox" class="setting-checkbox" type="checkbox" data-group-webview-fallback-toggle="1" ${state.settings.groupWebviewFallbackEnabled !== false ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，群聊成员的协议直连不可用时，将在后台通过该账号网页发送并读取回复；回复会标明 WebView。关闭后成员将直接报错。")}</div>
+      ` : ""}
+      ${state.platform === "android" ? `
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
         <input id="modal-isolate-proxy-checkbox" class="setting-checkbox" type="checkbox" ${modal.isolateSameProxyKeepAlive ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -20431,6 +20438,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         snapshot.notice = enabled
           ? t("已开启额度耗尽自动切换账号")
           : t("已关闭额度耗尽自动切换账号");
+        rerenderPreservingScroll();
+      } catch (err) {
+        cb.checked = !enabled;
+        if (snapshot) {
+          snapshot.notice = String(err);
+          rerenderPreservingScroll();
+        }
+      }
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-group-webview-fallback-toggle]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const enabled = cb.checked;
+      try {
+        snapshot = await invoke<ManagerSnapshot>("set_group_webview_fallback", { enabled });
+        snapshot.notice = enabled
+          ? t("已开启群聊 WebView 自动回退")
+          : t("已关闭群聊 WebView 自动回退");
         rerenderPreservingScroll();
       } catch (err) {
         cb.checked = !enabled;

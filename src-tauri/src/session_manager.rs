@@ -6,7 +6,7 @@ use crate::providers::{
   all_provider_infos, classify_top_level_url, is_verified_callback_origin, resolve_provider,
   NavigationDecision, ProviderId, ProviderInfo, ProviderSpec,
 };
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 use crate::site_adapters::SiteAdapterConfig;
 use crate::site_adapters::{self, SiteAdaptersSnapshot};
 use crate::storage::GroupChatMessage;
@@ -299,7 +299,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
   } catch (_) {}
 })();"#;
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
   try {
     if (window.__maamRafInstalled) return;
@@ -2462,7 +2462,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
   }
 })()"#;
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_new_chat_click_js(adapter: &SiteAdapterConfig) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   r#"(() => {
@@ -2497,7 +2497,7 @@ struct GroupAttachment {
   content: String,
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAttachment) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   let name_json = serde_json::to_string(&attachment.filename).unwrap_or_else(|_| "\"draft.md\"".to_string());
@@ -2610,7 +2610,7 @@ fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAtt
     .replace("__CONTENT__", &content_json)
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_group_attach_binary_file_js(
   adapter: &SiteAdapterConfig,
   attachment: &crate::protocol_client::DirectUploadAttachment,
@@ -2745,7 +2745,7 @@ fn build_group_attach_binary_file_js(
     .replace("__B64__", &b64_json)
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_group_check_attached_js(adapter: &SiteAdapterConfig, filename: &str) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   let name_json = serde_json::to_string(filename).unwrap_or_else(|_| "\"\"".to_string());
@@ -2995,7 +2995,7 @@ fn build_hark_close_expanded_js() -> String {
     .to_string()
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &str) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   let job_json = serde_json::to_string(job_id).unwrap_or_else(|_| "\"\"".to_string());
@@ -3574,7 +3574,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     .replace("__PROMPT__", &prompt_json)
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   let job_json = serde_json::to_string(job_id).unwrap_or_else(|_| "\"\"".to_string());
@@ -16516,6 +16516,24 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       if locked.store.settings.auto_account_switch_enabled != enabled {
         locked.store.settings.auto_account_switch_enabled = enabled;
+        save_store_atomic(&locked.store_path, &locked.store)?;
+        self.mark_store_dirty();
+      }
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
+  pub async fn set_group_webview_fallback(
+    &self,
+    app: &AppHandle,
+    enabled: bool,
+  ) -> Result<ManagerSnapshot, String> {
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      if locked.store.settings.group_webview_fallback_enabled != enabled {
+        locked.store.settings.group_webview_fallback_enabled = enabled;
         save_store_atomic(&locked.store_path, &locked.store)?;
         self.mark_store_dirty();
       }
@@ -32298,6 +32316,15 @@ impl SessionManager {
     attachment: Option<&GroupAttachment>,
     hop_depth: u8,
   ) -> Option<Option<String>> {
+    #[cfg(target_os = "android")]
+    let android_webview_fallback = (member_key.provider_id.is_muse()
+      || member_key.provider_id.is_hark())
+      && {
+        let locked = self.inner.lock().await;
+        locked.store.settings.group_webview_fallback_enabled
+      };
+    #[cfg(not(target_os = "android"))]
+    let android_webview_fallback = false;
     let base_key = base_account_key(member_key);
     enum SetupAbort {
       Fallback,
@@ -32306,7 +32333,7 @@ impl SessionManager {
     let setup = {
       let locked = self.inner.lock().await;
       match Self::find_group_member_account_locked(&locked, member_key) {
-        None => Err(if cfg!(not(desktop)) {
+        None => Err(if cfg!(not(desktop)) && !android_webview_fallback {
           SetupAbort::MobileError("未找到群聊成员账号".to_string())
         } else {
           SetupAbort::Fallback
@@ -32317,7 +32344,7 @@ impl SessionManager {
             && !member_key.provider_id.is_cue()
             && !member_key.provider_id.is_xiaodou()
           {
-            Err(if cfg!(not(desktop)) {
+            Err(if cfg!(not(desktop)) && !android_webview_fallback {
               SetupAbort::MobileError(
                 "请先在设置中开启「协议直连」，移动端群聊仅支持协议直连".to_string(),
               )
@@ -32329,7 +32356,7 @@ impl SessionManager {
               return None;
             };
             match Self::resolve_account_effective_proxy(&locked.store, acc) {
-              Err(err) => Err(if cfg!(not(desktop)) {
+              Err(err) => Err(if cfg!(not(desktop)) && !android_webview_fallback {
                 SetupAbort::MobileError(format!("代理配置未就绪：{err}"))
               } else {
                 SetupAbort::Fallback
@@ -32487,7 +32514,7 @@ impl SessionManager {
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
     };
     if missing_member_auth {
-      if cfg!(not(desktop))
+      if (cfg!(not(desktop)) && !android_webview_fallback)
         || member_key.provider_id.is_cue()
         || member_key.provider_id.is_xiaodou()
         || member_key.provider_id.is_dot()
@@ -32851,7 +32878,7 @@ impl SessionManager {
           "[protocol] {:?} {} -> FallbackWebView: {}",
           member_key.provider_id, member_key.uuid, reason
         );
-        if cfg!(not(desktop))
+        if (cfg!(not(desktop)) && !android_webview_fallback)
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
@@ -33217,7 +33244,74 @@ impl SessionManager {
             }
             reply
           }
-          #[cfg(not(desktop))]
+          #[cfg(target_os = "android")]
+          {
+            let fallback_enabled = {
+              let locked = self.inner.lock().await;
+              locked.store.settings.group_webview_fallback_enabled
+            };
+            let protocol_only = member_key.provider_id.is_cue()
+              || member_key.provider_id.is_xiaodou()
+              || member_key.provider_id.is_dot();
+            if fallback_enabled && !protocol_only {
+              let member_lock = {
+                let mut locked = self.inner.lock().await;
+                *locked
+                  .in_flight_group_members
+                  .entry(member_key.clone())
+                  .or_insert(0) += 1;
+                Arc::clone(
+                  locked
+                    .group_member_locks
+                    .entry(member_key.clone())
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+                )
+              };
+              let _member_guard = member_lock.lock_owned().await;
+              let reply = self
+                .execute_android_webview_member_turn(
+                  app,
+                  group_id,
+                  member_key,
+                  msg_id,
+                  user_msg_id,
+                  raw_user_content,
+                  stage_instruction,
+                  fallback_stage_instruction,
+                  attachment,
+                  hop_depth,
+                )
+                .await;
+              {
+                let mut locked = self.inner.lock().await;
+                if let Some(cnt) = locked.in_flight_group_members.get_mut(member_key) {
+                  *cnt = cnt.saturating_sub(1);
+                  if *cnt == 0 {
+                    locked.in_flight_group_members.remove(member_key);
+                  }
+                }
+              }
+              reply
+            } else {
+              self
+                .update_group_message_state(
+                  app,
+                  group_id,
+                  msg_id,
+                  GroupReplyStatus::Error,
+                  None,
+                  Some(Some(if protocol_only {
+                    "该成员仅支持协议直连，无法回退 WebView".to_string()
+                  } else {
+                    "群聊 WebView 自动回退已关闭".to_string()
+                  })),
+                  true,
+                )
+                .await;
+              None
+            }
+          }
+          #[cfg(all(not(desktop), not(target_os = "android")))]
           {
             let _ = (fallback_stage_instruction, attachment);
             self
@@ -33346,6 +33440,471 @@ impl SessionManager {
     }
 
     reply_opt
+  }
+
+  #[cfg(target_os = "android")]
+  #[allow(clippy::too_many_arguments)]
+  async fn execute_android_webview_member_turn(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: &str,
+    member_key: &AccountKey,
+    msg_id: &str,
+    user_msg_id: &str,
+    raw_user_content: &str,
+    stage_instruction: Option<&str>,
+    fallback_stage_instruction: Option<&str>,
+    attachment: Option<&GroupAttachment>,
+    hop_depth: u8,
+  ) -> Option<String> {
+    if !self
+      .update_group_message_state(
+        app,
+        group_id,
+        msg_id,
+        GroupReplyStatus::Sending,
+        None,
+        Some(None),
+        false,
+      )
+      .await
+    {
+      return None;
+    }
+
+    let base_key = base_account_key(member_key);
+    let setup = {
+      let locked = self.inner.lock().await;
+      let account = Self::find_group_member_account_locked(&locked, member_key).cloned();
+      let spec = resolve_provider(&member_key.provider_id);
+      let bound_thread_url = locked
+        .store
+        .group_chats
+        .iter()
+        .find(|g| g.id == group_id)
+        .and_then(|g| g.thread_bindings.iter().find(|tb| &tb.member == member_key))
+        .map(|tb| tb.thread_url.clone());
+      (
+        account,
+        spec,
+        bound_thread_url,
+        locked.app_data_dir.clone(),
+        normalize_max_warm_android_views(locked.store.settings.max_warm_android_views),
+        normalize_idle_reclaim_mins(locked.store.settings.android_idle_reclaim_mins),
+        locked.store.settings.isolate_same_proxy_keep_alive,
+        Self::proxy_group_for_key(&locked, member_key).1,
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.provider_id == base_key.provider_id && a.uuid == base_key.uuid)
+          .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok()),
+      )
+    };
+    let (
+      account,
+      spec,
+      bound_thread_url,
+      app_data_dir,
+      keep_alive_max_views,
+      keep_alive_idle_reclaim_mins,
+      isolate_same_proxy,
+      proxy_group,
+      proxy_result,
+    ) = setup;
+    let (Some(account), Some(spec)) = (account, spec) else {
+      self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::Error,
+          Some(String::new()),
+          Some(Some("账号不存在或已被移除".to_string())),
+          true,
+        )
+        .await;
+      return None;
+    };
+    if account.auth_state == AuthState::LoggedOut {
+      self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::NeedsAuth,
+          Some(String::new()),
+          Some(Some("该账号当前处于未登录状态，请先前往登录".to_string())),
+          true,
+        )
+        .await;
+      return None;
+    }
+    let proxy_url = match proxy_result {
+      Some(Ok(proxy)) => proxy,
+      _ => {
+        // Re-resolve outside the setup tuple to surface the real proxy error
+        // instead of silently bypassing the account's assigned proxy.
+        let err = {
+          let locked = self.inner.lock().await;
+          Self::find_group_member_account_locked(&locked, member_key)
+            .map(|acc| {
+              Self::resolve_account_effective_proxy(&locked.store, acc)
+                .err()
+                .unwrap_or_else(|| "代理配置未就绪".to_string())
+            })
+            .unwrap_or_else(|| "账号不存在或已被移除".to_string())
+        };
+        self
+          .update_group_message_state(
+            app,
+            group_id,
+            msg_id,
+            GroupReplyStatus::Error,
+            Some(String::new()),
+            Some(Some(format!("代理配置未就绪：{err}"))),
+            true,
+          )
+          .await;
+        return None;
+      }
+    };
+    let resolved_mobile_proxy = match proxy_url
+      .as_ref()
+      .map(crate::proxy_bridge::resolve_local_http_proxy)
+      .transpose()
+    {
+      Ok(proxy) => proxy.map(|url| platform::format_account_proxy(&url)),
+      Err(err) => {
+        self
+          .update_group_message_state(
+            app,
+            group_id,
+            msg_id,
+            GroupReplyStatus::Error,
+            Some(String::new()),
+            Some(Some(format!("代理配置未就绪：{err}"))),
+            true,
+          )
+          .await;
+        return None;
+      }
+    };
+
+    let target_url = bound_thread_url
+      .as_deref()
+      .and_then(|raw| Url::parse(raw).ok())
+      .filter(|url| {
+        matches!(
+          classify_top_level_url(&spec, url, false),
+          NavigationDecision::AllowHttps
+        )
+      })
+      .map(|url| url.to_string())
+      .unwrap_or_else(|| spec.info.entry_url.clone());
+    let has_thread_binding = bound_thread_url.is_some() && target_url != spec.info.entry_url;
+    let target_host = Url::parse(&target_url)
+      .ok()
+      .and_then(|url| url.host_str().map(ToString::to_string))
+      .unwrap_or_default();
+    let adapter = site_adapters::resolve_adapter_for_host(&app_data_dir, &target_host);
+
+    let mut effective_stage_instruction = stage_instruction;
+    for attempt in 0..2usize {
+      let Some((_, _, prompt_text, fingerprint)) = self
+        .build_turn_prompt_for_member(
+          group_id,
+          member_key,
+          0,
+          msg_id,
+          user_msg_id,
+          raw_user_content,
+          effective_stage_instruction,
+          hop_depth,
+        )
+        .await
+      else {
+        return None;
+      };
+
+      let mut pre_send_scripts = Vec::new();
+      let mut pre_send_check_scripts = Vec::new();
+      if attempt == 0 {
+        if let Some(att) = attachment {
+          pre_send_scripts.push(build_group_attach_file_js(&adapter, att));
+          pre_send_check_scripts.push(build_group_check_attached_js(&adapter, &att.filename));
+        } else if self
+          .should_attach_user_uploads_for_msg(group_id, msg_id, hop_depth, false)
+          .await
+        {
+          let uploads: Vec<crate::protocol_client::DirectUploadAttachment> = self
+            .load_user_turn_attachments(group_id, user_msg_id)
+            .await
+            .into_iter()
+            .map(|(att, _)| att)
+            .collect();
+          let encoded_len: usize = uploads.iter().map(|u| u.data_base64.len()).sum();
+          if encoded_len > 14_000_000 {
+            self
+              .update_group_message_state(
+                app,
+                group_id,
+                msg_id,
+                GroupReplyStatus::Error,
+                Some(String::new()),
+                Some(Some("附件过大，无法通过 Android WebView 回退发送".to_string())),
+                true,
+              )
+              .await;
+            return None;
+          }
+          for upload in &uploads {
+            pre_send_scripts.push(build_group_attach_binary_file_js(&adapter, upload));
+            pre_send_check_scripts.push(build_group_check_attached_js(&adapter, &upload.name));
+          }
+        }
+      }
+
+      // Mark the reply as WebView-sourced in the existing stage pill.
+      {
+        let mut locked = self.inner.lock().await;
+        if let Some(msg) = locked
+          .store
+          .group_chats
+          .iter_mut()
+          .find(|g| g.id == group_id)
+          .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+        {
+          msg.stage_label = Some(match msg.stage_label.take() {
+            Some(label) if label.contains("WebView") => label,
+            Some(label) if !label.trim().is_empty() => format!("{label} · WebView"),
+            _ => "WebView".to_string(),
+          });
+        }
+      }
+      if !self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::Streaming,
+          Some(String::new()),
+          Some(None),
+          false,
+        )
+        .await
+      {
+        return None;
+      }
+
+      let init_script = [
+        Self::build_mobile_session_init_script(
+          account.timezone.as_deref(),
+          self.auto_approve.load(Ordering::SeqCst),
+        ),
+        Some(BACKGROUND_RAF_INIT_JS.to_string()),
+        Some(site_adapters::NET_HOOK_INIT_JS.to_string()),
+      ]
+      .into_iter()
+      .flatten()
+      .collect::<Vec<_>>()
+      .join("\n");
+      let payload = crate::platform::mobile::GroupWebViewFallbackPayload {
+        provider_id: account.provider_id.as_str().to_string(),
+        provider_name: spec.info.short_name.clone(),
+        uuid: account.uuid.clone(),
+        alias: account.alias.clone(),
+        entry_url: spec.info.entry_url.clone(),
+        target_url: target_url.clone(),
+        allowed_hosts: spec.allowed_hosts.clone(),
+        proxy_url: resolved_mobile_proxy.clone(),
+        timezone_init_script: None,
+        init_script,
+        pre_send_scripts,
+        pre_send_check_scripts,
+        new_chat_script: if adapter.new_chat_selectors.is_empty() {
+          None
+        } else {
+          Some(build_new_chat_click_js(&adapter))
+        },
+        new_chat_url: adapter.new_chat_url.clone().filter(|raw| {
+          Url::parse(raw).is_ok_and(|url| {
+            matches!(
+              classify_top_level_url(&spec, &url, false),
+              NavigationDecision::AllowHttps
+            )
+          })
+        }),
+        thread_url_patterns: adapter.thread_url_patterns.clone(),
+        has_thread_binding,
+        send_script: build_group_send_js(&adapter, msg_id, &prompt_text),
+        poll_script: build_group_poll_js(&adapter, msg_id),
+        keep_alive_max_views,
+        keep_alive_idle_reclaim_mins,
+        isolate_same_proxy_keep_alive: isolate_same_proxy,
+        proxy_group: proxy_group.clone(),
+        timeout_ms: 180_000,
+        queue_timeout_ms: 240_000,
+      };
+
+      let response = match crate::platform::mobile::run_group_webview_fallback(app, payload).await {
+        Ok(resp) => resp,
+        Err(err) => {
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(String::new()),
+              Some(Some(format!("WebView 回退启动失败：{err}"))),
+              true,
+            )
+            .await;
+          return None;
+        }
+      };
+
+      if response.status == "attach_failed"
+        && attempt == 0
+        && attachment.is_some()
+        && fallback_stage_instruction.is_some()
+      {
+        effective_stage_instruction = fallback_stage_instruction;
+        continue;
+      }
+
+      if response.status == "done" {
+        {
+          let mut locked = self.inner.lock().await;
+          locked.group_context_synced.insert(
+            (group_id.to_string(), member_key.clone()),
+            (0, fingerprint),
+          );
+          locked.group_member_last_seen_msg.insert(
+            (group_id.to_string(), member_key.clone()),
+            user_msg_id.to_string(),
+          );
+        }
+        let poll_value = response
+          .poll_json
+          .as_deref()
+          .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+        let collected_media: Vec<GroupMediaAttachment> = poll_value
+          .as_ref()
+          .and_then(|v| v.get("media"))
+          .and_then(|v| v.as_array())
+          .map(|arr| {
+            arr
+              .iter()
+              .filter_map(|item| {
+                let url = item.get("url")?.as_str()?.trim();
+                if url.is_empty() {
+                  return None;
+                }
+                let mime_type = item
+                  .get("mimeType")
+                  .and_then(|v| v.as_str())
+                  .map(ToString::to_string);
+                let name = item
+                  .get("name")
+                  .and_then(|v| v.as_str())
+                  .map(ToString::to_string);
+                let raw_kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("file");
+                let kind = crate::protocol_client::classify_media_kind(
+                  url,
+                  mime_type.as_deref(),
+                  name.as_deref(),
+                );
+                Some(GroupMediaAttachment {
+                  kind: if raw_kind != "file" { raw_kind } else { kind }.to_string(),
+                  url: url.to_string(),
+                  mime_type,
+                  name,
+                  local_path: None,
+                  text_preview: None,
+                  size_bytes: None,
+                  sync_blob_sha256: None,
+                })
+              })
+              .collect()
+          })
+          .unwrap_or_default();
+        let cookie_header = self
+          .read_protocol_cookie_header_for_key(app, &base_key)
+          .await
+          .unwrap_or_default();
+        let (clean_text, cached_media) = self
+          .process_reply_text_and_media(
+            Self::clean_extracted_reply_text(&response.text),
+            collected_media,
+            &base_key.provider_id,
+            proxy_url.as_ref(),
+            &cookie_header,
+          )
+          .await;
+        if !cached_media.is_empty() {
+          self
+            .update_group_message_media(app, group_id, msg_id, cached_media)
+            .await;
+        }
+        self
+          .update_group_message_state(
+            app,
+            group_id,
+            msg_id,
+            GroupReplyStatus::Done,
+            Some(clean_text.clone()),
+            Some(None),
+            true,
+          )
+          .await;
+        if let Some(current_url) = response.current_url.as_deref() {
+          if adapter
+            .thread_url_patterns
+            .iter()
+            .any(|p| !p.is_empty() && current_url.contains(p))
+          {
+            self
+              .save_group_thread_url_binding(
+                app,
+                group_id,
+                member_key,
+                current_url.to_string(),
+              )
+              .await;
+          }
+        }
+        return Some(clean_text);
+      }
+
+      let final_status = match response.status.as_str() {
+        "needs_auth" | "logged_out" | "waiting_approval" => GroupReplyStatus::NeedsAuth,
+        _ => GroupReplyStatus::Error,
+      };
+      let error = response
+        .error
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| "WebView 回退发送失败".to_string());
+      let error = if response.status == "waiting_approval" {
+        format!("{error}（请前往该账号页面处理后重试）")
+      } else {
+        error
+      };
+      self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          final_status,
+          Some(Self::clean_extracted_reply_text(&response.text)),
+          Some(Some(error)),
+          true,
+        )
+        .await;
+      return None;
+    }
+    None
   }
 
   #[allow(clippy::too_many_arguments)]

@@ -286,6 +286,7 @@ export interface AppSettings {
   notifyOnlyWhenBackground?: boolean;
   aiNoteAccessEnabled?: boolean;
   autoAccountSwitchEnabled?: boolean;
+  groupWebviewFallbackEnabled?: boolean;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;
   browserBridge?: BrowserBridgeConfig;

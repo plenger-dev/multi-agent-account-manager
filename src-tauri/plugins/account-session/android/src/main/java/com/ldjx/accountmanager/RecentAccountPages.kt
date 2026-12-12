@@ -101,6 +101,11 @@ internal object RecentAccountPages : ComponentCallbacks2 {
         return view
     }
 
+    /** Reserve one warm slot for a background fallback view about to be created. */
+    fun makeRoomForBackgroundView() {
+        trim((maxAccountPages - 1).coerceAtLeast(0))
+    }
+
     fun park(view: WebView, spec: AndroidAccountSessionSpec) {
         if (!canRetain(view.context)) {
             trim(0)
